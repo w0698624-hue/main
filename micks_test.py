@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v12 — Final
-#  - Basket: Gripster £2.60 + Standard Delivery £4.17 = £6.77
-#  - Card click → focus-intercept fill
-#  - Terms + Place Order
+#  micks_test.py — v13 — Isle of Man + Card Click → Fill
 # ============================================================
 
 import os
-import re
 import json
 import time
 import asyncio
 import httpx
-
 from playwright.async_api import async_playwright
 
 MICKS_URL = "https://www.micksgarage.com"
@@ -170,7 +165,7 @@ def classify_micks(status, error_code, error_msg):
 
 
 async def main():
-    await tg_send_text("🚀 Micks v12 — Gripster £2.60 + Delivery £4.17 = £6.77")
+    await tg_send_text("🚀 Micks v13 — Isle of Man + Card Click → Fill")
     log("start")
 
     async with async_playwright() as pw:
@@ -241,11 +236,6 @@ async def main():
                             tds = pm.get("threeDSecureInfo", {})
                             log(f"  nonce: {captured['nonce']}")
                             log(f"  status: {tds.get('status')}")
-                            await tg_send_text(
-                                f"← 3DS ({resp.status})\n"
-                                f"nonce: {captured['nonce']}\n"
-                                f"status: {tds.get('status')}"
-                            )
                         except Exception:
                             pass
 
@@ -263,11 +253,7 @@ async def main():
                             classified = classify_micks(status, ec, emsg)
                             log(f"  → {classified}")
                             await tg_send_text(
-                                f"← charge\n"
-                                f"Status: {status}\n"
-                                f"ErrorCode: {ec}\n"
-                                f"Message: {emsg}\n"
-                                f"→ {classified}"
+                                f"← charge\nStatus: {status}\nErrorCode: {ec}\nMessage: {emsg}\n→ {classified}"
                             )
                         except Exception:
                             pass
@@ -277,8 +263,8 @@ async def main():
             page.on("request", on_request)
             page.on("response", on_response)
 
-            # STEP 0: OPEN BASKET DIRECTLY
-            log("opening basket directly")
+            # STEP 0: OPEN BASKET
+            log("opening basket")
             await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
             try:
                 await page.wait_for_load_state("networkidle", timeout=60000)
@@ -297,17 +283,63 @@ async def main():
             except Exception:
                 pass
 
-            # verify basket content
+            # STEP 0.5: CHANGE SHIPPING TO ISLE OF MAN
+            log("changing shipping to Isle of Man")
             try:
-                basket_text = await page.evaluate("() => document.body.innerText.substring(0, 2000)")
-                has_gripster = "Gripster" in basket_text
-                has_total = "6.77" in basket_text
-                log(f"basket: Gripster={has_gripster} Total_6.77={has_total}")
-                await tg_send_text(f"basket: Gripster={has_gripster} Total_6.77={has_total}")
-            except Exception:
-                pass
+                change_btn = page.locator('a:has-text("Change Shipping Country"), button:has-text("Change Shipping Country")').first
+                if await change_btn.count() > 0:
+                    await change_btn.click()
+                    await page.wait_for_timeout(2000)
+                    log("✓ clicked Change Shipping Country")
 
-            await shot(page, "00_basket", "00 — Basket")
+                # select Isle of Man
+                dropdowns = page.locator('select')
+                count = await dropdowns.count()
+                selected = False
+                for i in range(count):
+                    d = dropdowns.nth(i)
+                    try:
+                        options = await d.locator('option').all_inner_texts()
+                        if any("Isle of Man" in o for o in options):
+                            await d.select_option(label="Isle of Man")
+                            await page.wait_for_timeout(1500)
+                            log("✓ selected Isle of Man")
+                            selected = True
+                            break
+                    except Exception:
+                        continue
+
+                if not selected:
+                    # fallback: find any select with country options
+                    try:
+                        await page.evaluate("""() => {
+                            const sels = document.querySelectorAll('select');
+                            for (const s of sels) {
+                                for (const o of s.options) {
+                                    if (o.text.includes('Isle of Man')) {
+                                        s.value = o.value;
+                                        s.dispatchEvent(new Event('change', {bubbles: true}));
+                                        return true;
+                                    }
+                                }
+                            }
+                            return false;
+                        }""")
+                        await page.wait_for_timeout(2000)
+                        log("✓ selected Isle of Man via JS")
+                    except Exception:
+                        pass
+
+                confirm = page.locator('button:has-text("Confirm"), button:has-text("Save"), button:has-text("Update")').first
+                if await confirm.count() > 0:
+                    await confirm.click()
+                    await page.wait_for_timeout(2500)
+                    log("✓ confirmed shipping change")
+            except Exception as e:
+                log(f"shipping change err: {e}")
+
+            await page.wait_for_timeout(2000)
+            await shot(page, "00_basket_iom", "00 — Basket Isle of Man")
 
             # STEP 1: CHECKOUT → GUEST
             log("clicking Checkout")
@@ -387,22 +419,44 @@ async def main():
             await fill_by_id('delivery-county', CUSTOMER['county'])
             await fill_by_id('delivery-post-code', CUSTOMER['postcode'])
 
+            # set country to Isle of Man in checkout form (if dropdown exists)
+            try:
+                country_select = page.locator('select[id*="country" i], select[name*="country" i]').first
+                if await country_select.count() > 0:
+                    options = await country_select.locator('option').all_inner_texts()
+                    if any("Isle of Man" in o for o in options):
+                        await country_select.select_option(label="Isle of Man")
+                        await page.wait_for_timeout(1500)
+                        log("✓ checkout country = Isle of Man")
+            except Exception as e:
+                log(f"checkout country err: {e}")
+
             await page.wait_for_timeout(1500)
             await shot(page, "02_form_filled", "02 — Form filled")
 
-            # STEP 3: CARD CLICK
+            # STEP 3: CARD CLICK — show card form
             log("clicking Card")
             try:
-                card_btn = page.locator('button:has-text("Card"), button:has-text("Credit / Debit Card"), button:has-text("Credit Card")').first
+                card_btn = page.locator('button:has-text("Card"), button:has-text("Credit / Debit Card"), button:has-text("Credit Card"), label:has-text("Card"), input[value*="Card"]').first
                 if await card_btn.count() > 0:
                     await card_btn.scroll_into_view_if_needed()
                     await card_btn.click()
-                    await page.wait_for_timeout(3000)
+                    await page.wait_for_timeout(4000)
                     log("✓ Card clicked")
+                else:
+                    # fallback: click first payment method option
+                    try:
+                        first_pm = page.locator('[class*="payment" i] button, [class*="payment" i] label, [class*="payment" i] input').first
+                        if await first_pm.count() > 0:
+                            await first_pm.click()
+                            await page.wait_for_timeout(4000)
+                            log("✓ clicked first payment method")
+                    except Exception:
+                        pass
             except Exception as e:
                 log(f"card click err: {e}")
 
-            await page.wait_for_timeout(3000)
+            await page.wait_for_timeout(4000)
             await shot(page, "03_card_clicked", "03 — Card clicked")
 
             # STEP 4: FILL CARD via FOCUS-INTERCEPT
