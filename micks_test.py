@@ -103,7 +103,7 @@ async def main():
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
-            headless=False,  # headless=False عشان تشوف browser
+            headless=True,  # headless=False عشان تشوف browser
             args=[
                 "--no-sandbox", "--disable-setuid-sandbox",
                 "--disable-dev-shm-usage", "--disable-gpu",
