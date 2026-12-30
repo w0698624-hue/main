@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v9 — Final
-#  - Fill ALL form fields by ID
-#  - Click Card → Braintree Drop-in appears
-#  - Fill card in iframes
+#  micks_test.py — v10 — Final
+#  - Fill form by ID (ConfirmEmail + Address 1/2/3)
+#  - Click Card → Braintree iframes via focus-intercept
+#  - Fill card in iframes (focus-intercept + keyboard.type)
 #  - Terms checkbox
-#  - Place Order
+#  - Place Order (#cardSubmission)
 #  - Capture charge response
 # ============================================================
 
@@ -33,13 +33,13 @@ CUSTOMER = {
     "last_name": "Bro",
     "email": "wafabro680@gmail.com",
     "confirm_email": "wafabro680@gmail.com",
-    "phone": "020 1388 7682",
-    "address1": "W23",
-    "address2": "W34",
-    "address3": "W35",
-    "town": "Yfy",
-    "county": "Carifnia",
-    "postcode": "E56 S67",
+    "phone": "2013887682",
+    "address1": "W45",
+    "address2": "W35",
+    "address3": "W45",
+    "town": "Carifnia",
+    "county": "W45",
+    "postcode": "W45 E56",
 }
 
 BLOCK_DOMAINS = [
@@ -155,7 +155,7 @@ window.fetch = function(...args) {
 
 
 async def main():
-    await tg_send_text("🚀 Micks v9 — full flow + Card + 3DS")
+    await tg_send_text("🚀 Micks v10 — Gripster Gloves £2.60 + focus-intercept card")
     log("start")
 
     async with async_playwright() as pw:
@@ -280,8 +280,8 @@ async def main():
             except Exception:
                 pass
 
-            # STEP 2: SEARCH
-            log("searching product")
+            # STEP 2: SEARCH — Gripster Gloves
+            log("searching Gripster Gloves")
             try:
                 search = page.locator('input[type="search"], input[placeholder*="Search" i]').first
                 if await search.count() > 0:
@@ -298,6 +298,7 @@ async def main():
                 if await product.count() > 0:
                     await product.click()
                     await page.wait_for_timeout(4000)
+                    log("✓ product opened")
             except Exception as e:
                 log(f"product err: {e}")
 
@@ -392,7 +393,7 @@ async def main():
             await page.wait_for_timeout(5000)
             await shot(page, "01_checkout", "01 — Checkout")
 
-            # STEP 5: FILL FORM — using IDs from JSON
+            # STEP 5: FILL FORM — by ID
             log("filling form by ID")
 
             async def fill_by_id(elem_id, value):
@@ -412,17 +413,17 @@ async def main():
                         log(f"⚠ not found: #{elem_id}")
                         return False
                 except Exception as e:
-                    log(f"err #${elem_id}: {e}")
+                    log(f"err #{elem_id}: {e}")
                     return False
 
-            # Personal info
+            # Personal
             await fill_by_id('guest-first-name-input', CUSTOMER['first_name'])
             await fill_by_id('guest-last-name-input', CUSTOMER['last_name'])
             await fill_by_id('guest-email-input', CUSTOMER['email'])
             await fill_by_id('guest-confirm-email-input', CUSTOMER['confirm_email'])
             await fill_by_id('guest-phone-input', CUSTOMER['phone'])
 
-            # Delivery address
+            # Delivery
             await fill_by_id('delivery-address-1', CUSTOMER['address1'])
             await fill_by_id('delivery-address-2', CUSTOMER['address2'])
             await fill_by_id('delivery-address-3', CUSTOMER['address3'])
@@ -433,10 +434,9 @@ async def main():
             await page.wait_for_timeout(1500)
             await shot(page, "02_form_filled", "02 — Form filled")
 
-            # STEP 6: CLICK CARD PAYMENT METHOD — to show Card form
+            # STEP 6: CARD PAYMENT METHOD
             log("clicking Card payment method")
             try:
-                # look for Card button
                 card_btn = page.locator('button:has-text("Card"), button:has-text("Credit / Debit Card")').first
                 if await card_btn.count() > 0:
                     await card_btn.scroll_into_view_if_needed()
@@ -444,12 +444,11 @@ async def main():
                     await page.wait_for_timeout(3000)
                     log("✓ Card clicked")
                 else:
-                    log("⚠ Card button not found — trying JS")
                     await page.evaluate("""() => {
                         const all = document.querySelectorAll('button, label, div[role="button"]');
                         for (const el of all) {
                             const t = (el.innerText || '').trim();
-                            if (t === 'Card' || t.includes('Card') && t.length < 30) {
+                            if (t === 'Card' || (t.includes('Card') && t.length < 30)) {
                                 el.click();
                                 return true;
                             }
@@ -461,85 +460,39 @@ async def main():
             await page.wait_for_timeout(3000)
             await shot(page, "03_card_clicked", "03 — Card clicked")
 
-            # STEP 7: WAIT FOR BRAINTREE HOSTED FIELDS
-            log("waiting for Braintree hosted fields...")
-            # The card inputs are in iframes: braintree-hosted-field-number / expirationDate / cvv
-            number_frame = None
-            exp_frame = None
-            cvc_frame = None
+            # STEP 7: FILL CARD via FOCUS-INTERCEPT
+            log("filling card via focus-intercept")
 
-            for _ in range(40):
-                for f in page.frames:
-                    fu = f.url or ""
-                    if "braintree-hosted-field-number" in fu or "hosted-fields-frame" in fu:
-                        # check if we have the right input inside
-                        try:
-                            if await f.locator('input[name="credit-card-number"]').count() > 0:
-                                number_frame = f
-                            elif await f.locator('input[name="expiration"]').count() > 0:
-                                exp_frame = f
-                            elif await f.locator('input[name="cvv"]').count() > 0:
-                                cvc_frame = f
-                        except Exception:
-                            pass
-                if number_frame and exp_frame and cvc_frame:
-                    log("✓ All 3 Braintree iframes found")
-                    break
-                await page.wait_for_timeout(500)
-
-            if not number_frame or not exp_frame or not cvc_frame:
-                # fallback: search by name in frame
-                for f in page.frames:
-                    fu = f.url or ""
-                    if "braintree" in fu or "hosted-fields" in fu:
-                        try:
-                            if number_frame is None and await f.locator('input[name="credit-card-number"]').count() > 0:
-                                number_frame = f
-                            if exp_frame is None and await f.locator('input[name="expiration"]').count() > 0:
-                                exp_frame = f
-                            if cvc_frame is None and await f.locator('input[name="cvv"]').count() > 0:
-                                cvc_frame = f
-                        except Exception:
-                            pass
-
-            log(f"frames: number={bool(number_frame)} exp={bool(exp_frame)} cvc={bool(cvc_frame)}")
-            await shot(page, "04_braintree_frames", "04 — Braintree frames")
-
-            # STEP 8: FILL CARD IN IFRAMES
-            if number_frame and exp_frame and cvc_frame:
-                card_full = TEST_CARDS[0]
-                parts = card_full.split("|")
-                cc, mm, yy, cvv = parts[0], parts[1], parts[2][-2:], parts[3]
-                log(f"filling card: {cc[:6]}****{cc[-4:]}")
-
-                async def fill_in_frame(frame, selector, value):
-                    try:
-                        loc = frame.locator(selector).first
-                        if await loc.count() > 0:
-                            await loc.click()
-                            await page.wait_for_timeout(200)
-                            await page.keyboard.press("Control+A")
-                            await page.keyboard.press("Delete")
-                            await page.keyboard.type(value, delay=80)
-                            await page.keyboard.press("Tab")
-                            await page.wait_for_timeout(300)
-                            return True
-                    except Exception:
-                        pass
+            async def fill_card(selector_prefix, value):
+                try:
+                    el = page.locator(f'[id^="{selector_prefix}"]').first
+                    if await el.count() > 0:
+                        await el.scroll_into_view_if_needed()
+                        await el.click()
+                        await page.wait_for_timeout(500)
+                        await page.keyboard.type(value, delay=100)
+                        await page.wait_for_timeout(500)
+                        log(f"✓ {selector_prefix} = {value}")
+                        return True
+                    else:
+                        log(f"⚠ not found: [id^='{selector_prefix}']")
+                        return False
+                except Exception as e:
+                    log(f"err {selector_prefix}: {e}")
                     return False
 
-                await fill_in_frame(number_frame, 'input[name="credit-card-number"]', cc)
-                await page.wait_for_timeout(500)
-                await fill_in_frame(exp_frame, 'input[name="expiration"]', f"{mm}/{yy}")
-                await page.wait_for_timeout(500)
-                await fill_in_frame(cvc_frame, 'input[name="cvv"]', cvv)
-                await page.wait_for_timeout(1000)
-                await shot(page, "05_card_filled", "05 — Card filled")
-                log("✓ card filled in iframes")
-            else:
-                log("⚠ Braintree frames not found — card not filled")
+            card_full = TEST_CARDS[0]
+            parts = card_full.split("|")
+            cc, mm, yy, cvv = parts[0], parts[1], parts[2][-2:], parts[3]
 
-            # STEP 9: TERMS CHECKBOX
+            await fill_card("bt-number-before-", cc)
+            await fill_card("bt-expirationDate-before-", f"{mm}/{yy}")
+            await fill_card("bt-cvv-before-", cvv)
+
+            await page.wait_for_timeout(1500)
+            await shot(page, "04_card_filled", "04 — Card filled")
+
+            # STEP 8: TERMS CHECKBOX
             log("checking terms...")
             try:
                 checkboxes = page.locator('input[type="checkbox"]')
@@ -566,9 +519,9 @@ async def main():
             except Exception as e:
                 log(f"terms err: {e}")
 
-            await shot(page, "06_terms", "06 — Terms")
+            await shot(page, "05_terms", "05 — Terms")
 
-            # STEP 10: PLACE ORDER
+            # STEP 9: PLACE ORDER
             log("clicking Place Order")
             try:
                 place_btn = page.locator('#cardSubmission').first
@@ -577,7 +530,6 @@ async def main():
                     await place_btn.click()
                     log("✓ Place Order clicked (#cardSubmission)")
                 else:
-                    # fallback
                     for sel in ['button:has-text("Place Order")', 'button:has-text("Pay Now")']:
                         b = page.locator(sel).first
                         if await b.count() > 0:
@@ -587,7 +539,7 @@ async def main():
             except Exception as e:
                 log(f"place order err: {e}")
 
-            # STEP 11: POLL FOR 3DS + CHARGE (60s)
+            # STEP 10: POLL FOR 3DS + CHARGE
             log("polling for 3DS + charge (60s max)...")
             await tg_send_text("⏳ polling for charge...")
             for i in range(12):
@@ -611,9 +563,8 @@ async def main():
                 except Exception:
                     pass
 
-            await shot(page, "07_final", "07 — Final")
+            await shot(page, "06_final", "06 — Final")
 
-            # FINAL SUMMARY
             charge = captured["charge_response"] if isinstance(captured["charge_response"], dict) else {}
             summary = {
                 "payment_method_token": captured["payment_method_token"],
