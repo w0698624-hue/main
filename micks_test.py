@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v13 — Isle of Man + Card Click → Fill
+#  micks_test.py — v15 — Final
+#  - Isle of Man shipping
+#  - Card click (radio/label) → Braintree iframe appears
+#  - Fill Card via iframe (focus-intercept)
+#  - Place Order + poll charge
 # ============================================================
 
 import os
@@ -165,7 +169,7 @@ def classify_micks(status, error_code, error_msg):
 
 
 async def main():
-    await tg_send_text("🚀 Micks v13 — Isle of Man + Card Click → Fill")
+    await tg_send_text("🚀 Micks v15 — Isle of Man + Card → Fill → Place Order")
     log("start")
 
     async with async_playwright() as pw:
@@ -272,7 +276,6 @@ async def main():
                 pass
             await page.wait_for_timeout(3000)
 
-            # cookie
             try:
                 for sel in ['button:has-text("ACCEPT ALL")', 'button:has-text("Accept All")', 'button:has-text("Accept")']:
                     btn = page.locator(sel).first
@@ -283,16 +286,14 @@ async def main():
             except Exception:
                 pass
 
-            # STEP 0.5: CHANGE SHIPPING TO ISLE OF MAN
+            # STEP 0.5: SHIPPING → ISLE OF MAN
             log("changing shipping to Isle of Man")
             try:
                 change_btn = page.locator('a:has-text("Change Shipping Country"), button:has-text("Change Shipping Country")').first
                 if await change_btn.count() > 0:
                     await change_btn.click()
                     await page.wait_for_timeout(2000)
-                    log("✓ clicked Change Shipping Country")
 
-                # select Isle of Man
                 dropdowns = page.locator('select')
                 count = await dropdowns.count()
                 selected = False
@@ -303,38 +304,31 @@ async def main():
                         if any("Isle of Man" in o for o in options):
                             await d.select_option(label="Isle of Man")
                             await page.wait_for_timeout(1500)
-                            log("✓ selected Isle of Man")
                             selected = True
                             break
                     except Exception:
                         continue
 
                 if not selected:
-                    # fallback: find any select with country options
-                    try:
-                        await page.evaluate("""() => {
-                            const sels = document.querySelectorAll('select');
-                            for (const s of sels) {
-                                for (const o of s.options) {
-                                    if (o.text.includes('Isle of Man')) {
-                                        s.value = o.value;
-                                        s.dispatchEvent(new Event('change', {bubbles: true}));
-                                        return true;
-                                    }
+                    await page.evaluate("""() => {
+                        const sels = document.querySelectorAll('select');
+                        for (const s of sels) {
+                            for (const o of s.options) {
+                                if (o.text.includes('Isle of Man')) {
+                                    s.value = o.value;
+                                    s.dispatchEvent(new Event('change', {bubbles: true}));
+                                    return true;
                                 }
                             }
-                            return false;
-                        }""")
-                        await page.wait_for_timeout(2000)
-                        log("✓ selected Isle of Man via JS")
-                    except Exception:
-                        pass
+                        }
+                        return false;
+                    }""")
+                    await page.wait_for_timeout(2000)
 
                 confirm = page.locator('button:has-text("Confirm"), button:has-text("Save"), button:has-text("Update")').first
                 if await confirm.count() > 0:
                     await confirm.click()
                     await page.wait_for_timeout(2500)
-                    log("✓ confirmed shipping change")
             except Exception as e:
                 log(f"shipping change err: {e}")
 
@@ -419,9 +413,9 @@ async def main():
             await fill_by_id('delivery-county', CUSTOMER['county'])
             await fill_by_id('delivery-post-code', CUSTOMER['postcode'])
 
-            # set country to Isle of Man in checkout form (if dropdown exists)
+            # Country → Isle of Man
             try:
-                country_select = page.locator('select[id*="country" i], select[name*="country" i]').first
+                country_select = page.locator('select[id*="country" i], select[name*="country" i], select[id*="Country" i]').first
                 if await country_select.count() > 0:
                     options = await country_select.locator('option').all_inner_texts()
                     if any("Isle of Man" in o for o in options):
@@ -434,59 +428,133 @@ async def main():
             await page.wait_for_timeout(1500)
             await shot(page, "02_form_filled", "02 — Form filled")
 
-            # STEP 3: CARD CLICK — show card form
-            log("clicking Card")
+            # STEP 3: CLICK "Card" — radio/label مش PayPal
+            log("clicking Card option")
             try:
-                card_btn = page.locator('button:has-text("Card"), button:has-text("Credit / Debit Card"), button:has-text("Credit Card"), label:has-text("Card"), input[value*="Card"]').first
-                if await card_btn.count() > 0:
-                    await card_btn.scroll_into_view_if_needed()
-                    await card_btn.click()
-                    await page.wait_for_timeout(4000)
-                    log("✓ Card clicked")
-                else:
-                    # fallback: click first payment method option
+                card_clicked = False
+
+                # 1. radio input
+                for sel in [
+                    'input[type="radio"][value*="Card" i]',
+                    'input[type="radio"][id*="card" i]',
+                    'input[type="radio"][name*="payment" i][value*="Card" i]',
+                ]:
                     try:
-                        first_pm = page.locator('[class*="payment" i] button, [class*="payment" i] label, [class*="payment" i] input').first
-                        if await first_pm.count() > 0:
-                            await first_pm.click()
-                            await page.wait_for_timeout(4000)
-                            log("✓ clicked first payment method")
+                        radio = page.locator(sel).first
+                        if await radio.count() > 0:
+                            await radio.scroll_into_view_if_needed()
+                            await radio.check(force=True)
+                            card_clicked = True
+                            log(f"✓ Card radio checked via {sel}")
+                            break
                     except Exception:
-                        pass
+                        continue
+
+                # 2. label فيه Card
+                if not card_clicked:
+                    labels = page.locator('label')
+                    cnt = await labels.count()
+                    for i in range(cnt):
+                        lb = labels.nth(i)
+                        try:
+                            txt = (await lb.inner_text() or "").strip().lower()
+                            if txt == "card" or (txt.startswith("card") and "google" not in txt and "paypal" not in txt):
+                                await lb.scroll_into_view_if_needed()
+                                await lb.click()
+                                card_clicked = True
+                                log(f"✓ Card label clicked: '{txt}'")
+                                break
+                        except Exception:
+                            continue
+
+                # 3. JS fallback
+                if not card_clicked:
+                    found = await page.evaluate("""() => {
+                        const els = document.querySelectorAll('label, li, div, button, a');
+                        for (const el of els) {
+                            const t = (el.innerText || '').trim().toLowerCase();
+                            if ((t === 'card' || t === 'pay with card' || t === 'credit card') && el.offsetParent !== null) {
+                                el.click();
+                                return true;
+                            }
+                        }
+                        return false;
+                    }""")
+                    if found:
+                        card_clicked = True
+                        log("✓ Card clicked via JS")
+
+                if not card_clicked:
+                    log("❌ Card option not found")
             except Exception as e:
                 log(f"card click err: {e}")
 
+            # استنى الـ Braintree iframe يظهر
             await page.wait_for_timeout(4000)
             await shot(page, "03_card_clicked", "03 — Card clicked")
 
-            # STEP 4: FILL CARD via FOCUS-INTERCEPT
-            log("filling card via focus-intercept")
+            # STEP 4: FILL CARD — Braintree hosted fields (iframe) أو inputs مباشرة
+            log("filling card")
 
-            async def fill_card(selector_prefix, value):
-                try:
-                    el = page.locator(f'[id^="{selector_prefix}"]').first
-                    if await el.count() > 0:
-                        await el.scroll_into_view_if_needed()
-                        await el.click()
-                        await page.wait_for_timeout(500)
-                        await page.keyboard.type(value, delay=100)
-                        await page.wait_for_timeout(500)
-                        log(f"✓ {selector_prefix} = {value}")
-                        return True
-                    else:
-                        log(f"⚠ not found: [id^='{selector_prefix}']")
-                        return False
-                except Exception as e:
-                    log(f"err {selector_prefix}: {e}")
-                    return False
+            async def fill_anywhere(selectors, value, label):
+                # 1. في الصفحة الرئيسية
+                for sel in selectors:
+                    try:
+                        el = page.locator(sel).first
+                        if await el.count() > 0:
+                            await el.scroll_into_view_if_needed()
+                            await el.click()
+                            await page.wait_for_timeout(300)
+                            await page.keyboard.type(value, delay=80)
+                            await page.wait_for_timeout(300)
+                            log(f"✓ {label} = {value} (main, {sel})")
+                            return True
+                    except Exception:
+                        continue
+                # 2. في أي iframe
+                for frame in page.frames:
+                    for sel in selectors:
+                        try:
+                            el = frame.locator(sel).first
+                            if await el.count() > 0:
+                                await el.click()
+                                await page.wait_for_timeout(300)
+                                await el.type(value, delay=80)
+                                await page.wait_for_timeout(300)
+                                log(f"✓ {label} = {value} (iframe, {sel})")
+                                return True
+                        except Exception:
+                            continue
+                log(f"⚠ {label} not found")
+                return False
 
             card_full = TEST_CARDS[0]
             parts = card_full.split("|")
             cc, mm, yy, cvv = parts[0], parts[1], parts[2][-2:], parts[3]
 
-            await fill_card("bt-number-before-", cc)
-            await fill_card("bt-expirationDate-before-", f"{mm}/{yy}")
-            await fill_card("bt-cvv-before-", cvv)
+            await fill_anywhere([
+                '[id^="bt-number-before-"]',
+                'input[placeholder*="Card Number" i]',
+                'input[name*="cardNumber" i]',
+                'input[autocomplete*="cc-number" i]',
+                'input[id*="cardNumber" i]',
+            ], cc, "CardNumber")
+
+            await fill_anywhere([
+                '[id^="bt-expirationDate-before-"]',
+                'input[placeholder*="Expiration" i]',
+                'input[name*="expiration" i]',
+                'input[autocomplete*="cc-exp" i]',
+                'input[id*="expiration" i]',
+            ], f"{mm}/{yy}", "Expiration")
+
+            await fill_anywhere([
+                '[id^="bt-cvv-before-"]',
+                'input[placeholder*="CVV" i]',
+                'input[name*="cvv" i]',
+                'input[autocomplete*="cc-csc" i]',
+                'input[id*="cvv" i]',
+            ], cvv, "CVV")
 
             await page.wait_for_timeout(1500)
             await shot(page, "04_card_filled", "04 — Card filled")
@@ -526,6 +594,14 @@ async def main():
                     await place_btn.scroll_into_view_if_needed()
                     await place_btn.click()
                     log("✓ Place Order clicked")
+                else:
+                    for sel in ['button:has-text("Place Order")', 'button:has-text("PLACE ORDER")', 'button:has-text("Pay Now")']:
+                        btn = page.locator(sel).first
+                        if await btn.count() > 0:
+                            await btn.scroll_into_view_if_needed()
+                            await btn.click()
+                            log(f"✓ Place Order via {sel}")
+                            break
             except Exception as e:
                 log(f"place order err: {e}")
 
