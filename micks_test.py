@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v19 — Full Flow (Add Gripster + IOM + Card)
+#  micks_test.py — v20 — Full Flow (URL Search + Add + IOM + Card)
 # ============================================================
 
 import json
@@ -9,6 +9,7 @@ from playwright.async_api import async_playwright
 
 MICKS_URL = "https://www.micksgarage.com"
 BASKET_URL = "https://www.micksgarage.com/en-gb/basket"
+SEARCH_URL = "https://www.micksgarage.com/en-gb/search?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves"
 CARD = "5104040287872188|12|2027|951"
 
 CUSTOMER = {
@@ -57,12 +58,11 @@ async def main():
                 pass
         page.on("response", on_response)
 
-        # STEP 0: OPEN HOME + COOKIE + SEARCH + ADD
+        # STEP 0: OPEN HOME + COOKIE
         log("opening micksgarage.com")
         await page.goto(MICKS_URL, wait_until="domcontentloaded", timeout=90000)
         await page.wait_for_timeout(2000)
 
-        # Cookie
         try:
             btn = page.locator('button:has-text("ACCEPT ALL"), button:has-text("Accept All"), button:has-text("Accept")').first
             if await btn.count() > 0:
@@ -71,7 +71,7 @@ async def main():
         except:
             pass
 
-        # Clear basket if needed (optional — try to remove old items)
+        # STEP 1: CLEAR BASKET (لو فيه حاجة قديمة)
         log("checking basket")
         try:
             await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
@@ -89,20 +89,15 @@ async def main():
         except:
             pass
 
-        # Search Gripster Gloves
-        log("searching Gripster Gloves")
+        # STEP 2: SEARCH VIA URL
+        log("searching Gripster Gloves via URL")
         try:
-            await page.goto(MICKS_URL, wait_until="domcontentloaded", timeout=90000)
-            await page.wait_for_timeout(1500)
-            search = page.locator('input[type="search"], input[name="q"], input[placeholder*="Search" i]').first
-            await search.click()
-            await search.fill("Gripster Skins Thick Orange Nitrile Gloves")
-            await search.press("Enter")
+            await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=90000)
             await page.wait_for_timeout(3000)
         except Exception as e:
             log(f"search err: {e}")
 
-        # Click product link
+        # STEP 3: OPEN PRODUCT
         log("opening Gripster product")
         product_opened = False
         for sel in [
@@ -126,8 +121,9 @@ async def main():
             await browser.close()
             return
 
-        # Add to basket
+        # STEP 4: ADD TO BASKET
         log("adding to basket")
+        added = False
         for sel in [
             'button:has-text("Add to Basket")',
             'button:has-text("Add to Cart")',
@@ -143,12 +139,16 @@ async def main():
                     await btn.scroll_into_view_if_needed()
                     await btn.click()
                     await page.wait_for_timeout(2500)
+                    added = True
                     log(f"✓ added via {sel}")
                     break
             except:
                 continue
 
-        # STEP 1: GO TO BASKET → SHIPPING ISLE OF MAN
+        if not added:
+            log("⚠ add to basket not confirmed — continuing anyway")
+
+        # STEP 5: BASKET → ISLE OF MAN
         log("going to basket")
         await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
         await page.wait_for_timeout(2000)
@@ -177,7 +177,7 @@ async def main():
         except Exception as e:
             log(f"shipping err: {e}")
 
-        # STEP 2: CHECKOUT → GUEST
+        # STEP 6: CHECKOUT → GUEST
         log("clicking Checkout")
         try:
             await page.locator('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")').first.click()
@@ -194,7 +194,7 @@ async def main():
                 continue
         await page.wait_for_timeout(3000)
 
-        # STEP 3: FILL FORM
+        # STEP 7: FILL FORM
         log("filling form")
         id_map = {
             "first_name": '#guest-first-name-input',
@@ -232,7 +232,7 @@ async def main():
         }""")
         await page.wait_for_timeout(500)
 
-        # STEP 4: CLICK CARD
+        # STEP 8: CLICK CARD
         log("clicking Card")
         try:
             await page.locator('.braintree-option__card').first.click(timeout=5000)
@@ -243,7 +243,7 @@ async def main():
         await page.wait_for_timeout(3000)
         await page.screenshot(path="card_clicked.png", full_page=True)
 
-        # STEP 5: FILL CARD
+        # STEP 9: FILL CARD
         log("filling card")
         cc, mm, yy, cvv = CARD.split("|")
         exp = f"{mm}/{yy[-2:]}"
@@ -295,7 +295,7 @@ async def main():
 
         await page.wait_for_timeout(1000)
 
-        # STEP 6: PLACE ORDER
+        # STEP 10: PLACE ORDER
         log("clicking Place Order")
         try:
             await page.locator('#cardSubmission, button:has-text("Place Order")').first.click()
@@ -303,7 +303,7 @@ async def main():
         except Exception as e:
             log(f"place order err: {e}")
 
-        # STEP 7: POLL
+        # STEP 11: POLL
         log("polling...")
         for _ in range(15):
             await page.wait_for_timeout(2000)
