@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v22 — Final
+#  micks_test.py — v24 — Final (frame_locator + 5s wait)
 # ============================================================
 
 import json
@@ -9,7 +9,7 @@ from playwright.async_api import async_playwright
 
 MICKS_URL = "https://www.micksgarage.com"
 BASKET_URL = "https://www.micksgarage.com/en-gb/basket"
-PRODUCT_URL = "https://www.micksgarage.com/en-gb/p/gripster-skins-thick-orange-nitrile-gloves-extra-large-10-pack/3605076"
+SEARCH_URL = "https://www.micksgarage.com/en-gb/searchresults?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves"
 CARD = "5104040287872188|12|2027|951"
 
 CUSTOMER = {
@@ -89,41 +89,51 @@ async def main():
         except:
             pass
 
-        # STEP 2: GO TO PRODUCT DIRECTLY
-        log("opening product URL directly")
+        # STEP 2: SEARCHRESULTS → EXTRACT PRODUCT LINK
+        log("searching via searchresults")
+        product_href = None
         try:
-            await page.goto(PRODUCT_URL, wait_until="domcontentloaded", timeout=90000)
+            await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=90000)
             await page.wait_for_timeout(3000)
-            title = await page.title()
-            log(f"✓ page title: {title}")
-        except Exception as e:
-            log(f"product direct err: {e}")
-
-        # fallback: searchresults if direct URL failed
-        body_len = await page.evaluate("() => document.body.innerText.length")
-        if body_len < 500 or "not found" in (await page.title()).lower():
-            log("⚠ direct URL failed, trying searchresults")
-            try:
-                await page.goto(
-                    "https://www.micksgarage.com/en-gb/searchresults?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves",
-                    wait_until="domcontentloaded",
-                    timeout=90000,
-                )
-                await page.wait_for_timeout(3000)
-                href = await page.evaluate("""() => {
-                    for (const a of document.querySelectorAll('a[href*="/p/"], a[href*="gripster" i], a[href*="3605076"]')) {
+            product_href = await page.evaluate("""() => {
+                for (const sel of [
+                    'a:has-text("Gripster Skins Thick Orange Nitrile Gloves")',
+                    'a:has-text("Gripster")',
+                    'a[href*="gripster" i]',
+                    'a[href*="3605076"]',
+                    'a[href*="/p/"]',
+                ]) {
+                    try {
+                        const el = document.querySelector(sel);
+                        if (el && el.href) return el.href;
+                    } catch(e) {}
+                }
+                for (const a of document.querySelectorAll('a')) {
+                    if (a.href && (a.href.includes('/p/') || a.href.includes('/product/'))) {
                         return a.href;
                     }
-                    return null;
-                }""")
-                if href:
-                    log(f"✓ found product link: {href}")
-                    await page.goto(href, wait_until="domcontentloaded", timeout=90000)
-                    await page.wait_for_timeout(3000)
-            except Exception as e:
-                log(f"searchresults err: {e}")
+                }
+                return null;
+            }""")
+            log(f"✓ product href: {product_href}")
+        except Exception as e:
+            log(f"searchresults err: {e}")
 
-        # STEP 3: ADD TO BASKET
+        if not product_href:
+            log("❌ no product link found")
+            await browser.close()
+            return
+
+        # STEP 3: GO TO PRODUCT
+        log("opening product page")
+        try:
+            await page.goto(product_href, wait_until="domcontentloaded", timeout=90000)
+            await page.wait_for_timeout(3000)
+            log(f"✓ title: {await page.title()}")
+        except Exception as e:
+            log(f"product page err: {e}")
+
+        # STEP 4: ADD TO BASKET
         log("adding to basket")
         for sel in [
             'button:has-text("Add to Basket")',
@@ -145,7 +155,7 @@ async def main():
             except:
                 continue
 
-        # STEP 4: BASKET → ISLE OF MAN
+        # STEP 5: BASKET → ISLE OF MAN
         log("going to basket")
         await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
         await page.wait_for_timeout(2000)
@@ -174,7 +184,7 @@ async def main():
         except Exception as e:
             log(f"shipping err: {e}")
 
-        # STEP 5: CHECKOUT → GUEST
+        # STEP 6: CHECKOUT → GUEST
         log("clicking Checkout")
         try:
             await page.locator('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")').first.click()
@@ -191,7 +201,7 @@ async def main():
                 continue
         await page.wait_for_timeout(3000)
 
-        # STEP 6: FILL FORM
+        # STEP 7: FILL FORM
         log("filling form")
         id_map = {
             "first_name": '#guest-first-name-input',
@@ -229,7 +239,7 @@ async def main():
         }""")
         await page.wait_for_timeout(500)
 
-        # STEP 7: CLICK CARD
+        # STEP 8: CLICK CARD
         log("clicking Card")
         try:
             await page.locator('.braintree-option__card').first.click(timeout=5000)
@@ -237,34 +247,55 @@ async def main():
         except Exception as e:
             log(f"⚠ card click err: {e}")
 
-        await page.wait_for_timeout(3000)
+        await page.wait_for_timeout(4000)
         await page.screenshot(path="card_clicked.png", full_page=True)
 
-        # STEP 8: FILL CARD
+        # STEP 9: WAIT FOR BRAINTREE IFRAME + FILL
         log("filling card")
+        try:
+            await page.wait_for_selector('iframe[src*="braintree"], iframe[name*="braintree"]', timeout=15000)
+            log("✓ braintree iframe visible")
+        except:
+            log("⚠ no braintree iframe yet — continuing")
+
         cc, mm, yy, cvv = CARD.split("|")
         exp = f"{mm}/{yy[-2:]}"
 
-        async def fill_anywhere(selectors, value, label):
-            for frame in page.frames:
-                for sel in selectors:
+        async def fill_in_braintree(prefixes, value, label):
+            try:
+                fl = page.frame_locator('iframe[src*="braintree"], iframe[name*="braintree"]')
+                for pref in prefixes:
                     try:
-                        el = frame.locator(sel).first
+                        el = fl.locator(f'[id^="{pref}"]').first
                         if await el.count() > 0:
-                            await el.click(timeout=1000)
+                            await el.click(timeout=1500)
                             await el.fill("")
-                            await el.type(value, delay=20)
-                            log(f"✓ {label} (frame)")
+                            await el.type(value, delay=25)
+                            log(f"✓ {label} (braintree frame_locator, {pref})")
                             return True
                     except:
                         continue
-            for sel in selectors:
+            except:
+                pass
+            for frame in page.frames:
+                for pref in prefixes:
+                    try:
+                        el = frame.locator(f'[id^="{pref}"]').first
+                        if await el.count() > 0:
+                            await el.click(timeout=1500)
+                            await el.fill("")
+                            await el.type(value, delay=25)
+                            log(f"✓ {label} (frame: {frame.url[:50]})")
+                            return True
+                    except:
+                        continue
+            for pref in prefixes:
                 try:
-                    el = page.locator(sel).first
+                    el = page.locator(f'[id^="{pref}"]').first
                     if await el.count() > 0:
-                        await el.click(timeout=1000)
+                        await el.click(timeout=1500)
                         await el.fill("")
-                        await el.type(value, delay=20)
+                        await el.type(value, delay=25)
                         log(f"✓ {label} (main)")
                         return True
                 except:
@@ -272,27 +303,14 @@ async def main():
             log(f"⚠ {label} not found")
             return False
 
-        await fill_anywhere([
-            '[id^="bt-number-before-"]',
-            'input[name*="cardNumber" i]',
-            'input[placeholder*="Card Number" i]',
-        ], cc, "CardNumber")
+        await fill_in_braintree(["bt-number-before-", "bt-number-after-"], cc, "CardNumber")
+        await fill_in_braintree(["bt-expirationDate-before-", "bt-expirationDate-after-"], exp, "Expiration")
+        await fill_in_braintree(["bt-cvv-before-", "bt-cvv-after-"], cvv, "CVV")
 
-        await fill_anywhere([
-            '[id^="bt-expirationDate-before-"]',
-            'input[name*="expiration" i]',
-            'input[placeholder*="Expiration" i]',
-        ], exp, "Expiration")
+        await page.wait_for_timeout(2000)
+        await page.screenshot(path="card_filled.png", full_page=True)
 
-        await fill_anywhere([
-            '[id^="bt-cvv-before-"]',
-            'input[name*="cvv" i]',
-            'input[placeholder*="CVV" i]',
-        ], cvv, "CVV")
-
-        await page.wait_for_timeout(1000)
-
-        # STEP 9: PLACE ORDER
+        # STEP 10: PLACE ORDER
         log("clicking Place Order")
         try:
             await page.locator('#cardSubmission, button:has-text("Place Order")').first.click()
@@ -300,12 +318,16 @@ async def main():
         except Exception as e:
             log(f"place order err: {e}")
 
-        # STEP 10: POLL
+        # STEP 11: POLL
         log("polling...")
         for _ in range(15):
             await page.wait_for_timeout(2000)
             if captured["charge"]:
                 break
+
+        # استنى 5 ثواني بعد الـ charge
+        log("waiting 5s after charge...")
+        await page.wait_for_timeout(5000)
 
         charge = captured["charge"] or {}
         err = charge.get("ErrorDetails") or {}
