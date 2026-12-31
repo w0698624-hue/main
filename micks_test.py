@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v20 — Full Flow (URL Search + Add + IOM + Card)
+#  micks_test.py — v21 — Final
 # ============================================================
 
 import json
@@ -9,7 +9,6 @@ from playwright.async_api import async_playwright
 
 MICKS_URL = "https://www.micksgarage.com"
 BASKET_URL = "https://www.micksgarage.com/en-gb/basket"
-SEARCH_URL = "https://www.micksgarage.com/en-gb/search?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves"
 CARD = "5104040287872188|12|2027|951"
 
 CUSTOMER = {
@@ -89,11 +88,22 @@ async def main():
         except:
             pass
 
-        # STEP 2: SEARCH VIA URL
-        log("searching Gripster Gloves via URL")
+        # STEP 2: SEARCH VIA INPUT (نفس اللي شغال)
+        log("searching Gripster Gloves")
         try:
-            await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=90000)
-            await page.wait_for_timeout(3000)
+            await page.goto(MICKS_URL, wait_until="domcontentloaded", timeout=90000)
+            await page.wait_for_timeout(1500)
+            search = page.locator('#searchInputPlaceholder, input[name="search"], input[type="search"], input[placeholder*="Search" i]').first
+            await search.wait_for(state="attached", timeout=10000)
+            # فعّل الـ input لو disabled
+            await page.evaluate("""(el) => {
+                if (el) { el.disabled = false; el.removeAttribute('disabled'); el.readOnly = false; }
+            }""", await search.element_handle())
+            await search.click(force=True)
+            await search.fill("Gripster Skins Thick Orange Nitrile Gloves")
+            await search.press("Enter")
+            await page.wait_for_timeout(4000)
+            log("✓ search submitted")
         except Exception as e:
             log(f"search err: {e}")
 
@@ -104,6 +114,7 @@ async def main():
             'a:has-text("Gripster Skins Thick Orange Nitrile Gloves")',
             'a:has-text("Gripster")',
             'a[href*="gripster" i]',
+            'a[href*="3605076"]',
         ]:
             try:
                 p = page.locator(sel).first
@@ -123,7 +134,6 @@ async def main():
 
         # STEP 4: ADD TO BASKET
         log("adding to basket")
-        added = False
         for sel in [
             'button:has-text("Add to Basket")',
             'button:has-text("Add to Cart")',
@@ -139,14 +149,10 @@ async def main():
                     await btn.scroll_into_view_if_needed()
                     await btn.click()
                     await page.wait_for_timeout(2500)
-                    added = True
                     log(f"✓ added via {sel}")
                     break
             except:
                 continue
-
-        if not added:
-            log("⚠ add to basket not confirmed — continuing anyway")
 
         # STEP 5: BASKET → ISLE OF MAN
         log("going to basket")
