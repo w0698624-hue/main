@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v27 — Final (v15 + Card Fix + 5s wait)
+#  micks_test.py — v28 — Final (Braintree Hosted Fields Fix)
 # ============================================================
 
 import os
@@ -165,7 +165,7 @@ def classify_micks(status, error_code, error_msg):
 
 
 async def main():
-    await tg_send_text("🚀 Micks v27 — Isle of Man + Card → Fill → Place Order")
+    await tg_send_text("🚀 Micks v28 — Braintree Hosted Fields Fix")
     log("start")
 
     async with async_playwright() as pw:
@@ -451,85 +451,66 @@ async def main():
                     except Exception:
                         continue
 
-            if not card_clicked:
-                found = await page.evaluate("""() => {
-                    const els = document.querySelectorAll('label, li, div, button, a');
-                    for (const el of els) {
-                        const t = (el.innerText || '').trim().toLowerCase();
-                        if ((t === 'card' || t === 'pay with card' || t === 'credit card') && el.offsetParent !== null) {
-                            el.click();
-                            return true;
-                        }
-                    }
-                    return false;
-                }""")
-                if found:
-                    card_clicked = True
-                    log("✓ Card clicked via JS")
-
-            if not card_clicked:
-                log("❌ Card option not found")
-
             await page.wait_for_timeout(4000)
             await shot(page, "03_card_clicked", "03 — Card clicked")
 
-            # STEP 4: FILL CARD — Braintree hosted fields via frame_locator
-            log("filling card")
-            try:
-                await page.wait_for_selector('iframe[src*="braintree"], iframe[name*="braintree"]', timeout=15000)
-                log("✓ braintree iframe visible")
-            except Exception:
-                log("⚠ no braintree iframe yet — continuing")
+            # STEP 4: FILL CARD — Braintree Hosted Fields via iframe NAME
+            log("filling card via braintree-hosted-field iframes")
+
+            async def fill_braintree_field(field_name, value, label):
+                # 1. frame_locator on iframe name (Braintree standard)
+                try:
+                    fl = page.frame_locator(f'iframe[name="braintree-hosted-field-{field_name}"]')
+                    inp = fl.locator('input').first
+                    await inp.wait_for(state="visible", timeout=8000)
+                    await inp.click(timeout=3000)
+                    await page.wait_for_timeout(300)
+                    await inp.fill("")
+                    await page.wait_for_timeout(100)
+                    await inp.type(value, delay=60)
+                    await page.wait_for_timeout(300)
+                    log(f"✓ {label} (iframe[name=braintree-hosted-field-{field_name}])")
+                    return True
+                except Exception as e:
+                    log(f"⚠ {label} frame_locator failed: {e}")
+
+                # 2. fallback: any iframe with id prefix
+                try:
+                    fl = page.frame_locator(f'iframe[id^="braintree-hosted-field-{field_name}"]')
+                    inp = fl.locator('input').first
+                    await inp.wait_for(state="visible", timeout=5000)
+                    await inp.click(timeout=2000)
+                    await inp.fill("")
+                    await inp.type(value, delay=60)
+                    log(f"✓ {label} (iframe[id^=...{field_name}])")
+                    return True
+                except Exception as e:
+                    log(f"⚠ {label} id fallback failed: {e}")
+
+                # 3. fallback: page.frames scan
+                for frame in page.frames:
+                    if field_name in frame.url.lower() or "braintree" in frame.url.lower():
+                        try:
+                            inp = frame.locator('input').first
+                            if await inp.count() > 0:
+                                await inp.click(timeout=2000)
+                                await inp.fill("")
+                                await inp.type(value, delay=60)
+                                log(f"✓ {label} (frame scan: {frame.url[:60]})")
+                                return True
+                        except Exception:
+                            continue
+
+                log(f"⚠ {label} not found at all")
+                return False
 
             card_full = TEST_CARDS[0]
             parts = card_full.split("|")
             cc, mm, yy, cvv = parts[0], parts[1], parts[2][-2:], parts[3]
 
-            async def fill_in_braintree(prefixes, value, label):
-                try:
-                    fl = page.frame_locator('iframe[src*="braintree"], iframe[name*="braintree"]')
-                    for pref in prefixes:
-                        try:
-                            el = fl.locator(f'[id^="{pref}"]').first
-                            if await el.count() > 0:
-                                await el.click(timeout=1500)
-                                await el.fill("")
-                                await el.type(value, delay=25)
-                                log(f"✓ {label} (braintree frame_locator, {pref})")
-                                return True
-                        except Exception:
-                            continue
-                except Exception:
-                    pass
-                for frame in page.frames:
-                    for pref in prefixes:
-                        try:
-                            el = frame.locator(f'[id^="{pref}"]').first
-                            if await el.count() > 0:
-                                await el.click(timeout=1500)
-                                await el.fill("")
-                                await el.type(value, delay=25)
-                                log(f"✓ {label} (frame: {frame.url[:50]})")
-                                return True
-                        except Exception:
-                            continue
-                for pref in prefixes:
-                    try:
-                        el = page.locator(f'[id^="{pref}"]').first
-                        if await el.count() > 0:
-                            await el.click(timeout=1500)
-                            await el.fill("")
-                            await el.type(value, delay=25)
-                            log(f"✓ {label} (main)")
-                            return True
-                    except Exception:
-                        continue
-                log(f"⚠ {label} not found")
-                return False
-
-            await fill_in_braintree(["bt-number-before-", "bt-number-after-"], cc, "CardNumber")
-            await fill_in_braintree(["bt-expirationDate-before-", "bt-expirationDate-after-"], f"{mm}/{yy}", "Expiration")
-            await fill_in_braintree(["bt-cvv-before-", "bt-cvv-after-"], cvv, "CVV")
+            await fill_braintree_field("number", cc, "CardNumber")
+            await fill_braintree_field("expiration", f"{mm}/{yy}", "Expiration")
+            await fill_braintree_field("cvv", cvv, "CVV")
 
             await page.wait_for_timeout(2000)
             await shot(page, "04_card_filled", "04 — Card filled")
@@ -600,7 +581,6 @@ async def main():
                 except Exception:
                     pass
 
-            # استنى 5 ثواني بعد الـ charge
             log("waiting 5s after charge...")
             await page.wait_for_timeout(5000)
 
