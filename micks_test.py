@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v24 — Final (frame_locator + 5s wait)
+#  micks_test.py — v25 — Final
 # ============================================================
 
 import json
@@ -9,7 +9,6 @@ from playwright.async_api import async_playwright
 
 MICKS_URL = "https://www.micksgarage.com"
 BASKET_URL = "https://www.micksgarage.com/en-gb/basket"
-SEARCH_URL = "https://www.micksgarage.com/en-gb/searchresults?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves"
 CARD = "5104040287872188|12|2027|951"
 
 CUSTOMER = {
@@ -89,38 +88,55 @@ async def main():
         except:
             pass
 
-        # STEP 2: SEARCHRESULTS → EXTRACT PRODUCT LINK
+        # STEP 2: SEARCH VIA ITEM CODE + extract product link
         log("searching via searchresults")
         product_href = None
-        try:
-            await page.goto(SEARCH_URL, wait_until="domcontentloaded", timeout=90000)
-            await page.wait_for_timeout(3000)
-            product_href = await page.evaluate("""() => {
-                for (const sel of [
-                    'a:has-text("Gripster Skins Thick Orange Nitrile Gloves")',
-                    'a:has-text("Gripster")',
-                    'a[href*="gripster" i]',
-                    'a[href*="3605076"]',
-                    'a[href*="/p/"]',
-                ]) {
-                    try {
-                        const el = document.querySelector(sel);
+        search_urls = [
+            "https://www.micksgarage.com/en-gb/searchresults?q=3605076",
+            "https://www.micksgarage.com/en-gb/searchresults?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves",
+            "https://www.micksgarage.com/en-gb/search?q=Gripster+Skins+Thick+Orange+Nitrile+Gloves",
+        ]
+        for url in search_urls:
+            try:
+                await page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=20000)
+                except:
+                    pass
+                await page.wait_for_timeout(3000)
+                try:
+                    await page.wait_for_selector('a[href*="/p/"], a[href*="gripster" i], a[href*="3605076"]', timeout=10000)
+                except:
+                    pass
+                href = await page.evaluate("""() => {
+                    const sels = [
+                        'a[href*="3605076"]',
+                        'a[href*="gripster" i]',
+                        'a[href*="/p/"]',
+                        'a[href*="/product/"]',
+                    ];
+                    for (const s of sels) {
+                        const el = document.querySelector(s);
                         if (el && el.href) return el.href;
-                    } catch(e) {}
-                }
-                for (const a of document.querySelectorAll('a')) {
-                    if (a.href && (a.href.includes('/p/') || a.href.includes('/product/'))) {
-                        return a.href;
                     }
-                }
-                return null;
-            }""")
-            log(f"✓ product href: {product_href}")
-        except Exception as e:
-            log(f"searchresults err: {e}")
+                    for (const a of document.querySelectorAll('a')) {
+                        if (a.textContent && a.textContent.toLowerCase().includes('gripster') && a.href) {
+                            return a.href;
+                        }
+                    }
+                    return null;
+                }""")
+                if href:
+                    product_href = href
+                    log(f"✓ product href from {url}: {href}")
+                    break
+                else:
+                    log(f"⚠ no product link in {url}")
+            except Exception as e:
+                log(f"search url err: {url} — {e}")
 
         if not product_href:
-            log("❌ no product link found")
+            log("❌ no product link found — abort")
             await browser.close()
             return
 
