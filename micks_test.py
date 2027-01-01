@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  micks_test.py — v38 — v37 + error_msg-driven classify
+#  micks_test.py — v39 — smart waits + timing + goto retry
 # ============================================================
 
 import os
@@ -254,14 +254,12 @@ def classify_micks(status, error_code, error_msg):
 
     raw = (error_msg or "").strip()
 
-    # pull the part after "Description:" if present (Braintree format)
     desc = raw
     if "description:" in raw.lower():
         desc = raw.split("Description:", 1)[-1].strip()
 
     low = desc.lower()
 
-    # strip "gateway rejected:" prefix to keep the actual reason
     if low.startswith("gateway rejected:"):
         reason = desc.split(":", 1)[-1].strip()
     else:
@@ -274,6 +272,17 @@ def classify_micks(status, error_code, error_msg):
         return f"DECLINED — {raw or 'Declined'}"
 
     return f"ERROR — {raw or f'Status {status}'}"
+
+
+async def timed(label, coro):
+    """Run a coroutine, log its duration."""
+    t0 = time.time()
+    try:
+        r = await coro
+    finally:
+        dt = time.time() - t0
+        log(f"⏱ {label}: {dt:.1f}s")
+    return r
 
 
 async def test_card(page, card_full, card_index, total_cards):
@@ -289,24 +298,43 @@ async def test_card(page, card_full, card_index, total_cards):
     await tg_send_text(f"💳 Card {card_index}/{total_cards}: {cc[-4:]} — start")
     log(f"testing card {card_index}/{total_cards}: {cc[-4:]}")
 
-    # STEP 0: OPEN BASKET
+    # STEP 0: OPEN BASKET — retry once on timeout
     log("opening basket")
-    try:
-        await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=90000)
-    except Exception as e:
-        log(f"goto basket err: {e}")
-    try:
-        await page.wait_for_load_state("networkidle", timeout=60000)
-    except Exception:
-        pass
-    await page.wait_for_timeout(2000)
+    goto_ok = False
+    for attempt in (1, 2):
+        t0 = time.time()
+        try:
+            await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=60000)
+            goto_ok = True
+            log(f"⏱ goto basket: {time.time()-t0:.1f}s (attempt {attempt})")
+            break
+        except Exception as e:
+            log(f"⚠ goto attempt {attempt} err: {e} ({time.time()-t0:.1f}s)")
+            if attempt == 1:
+                await page.wait_for_timeout(3000)
 
+    if not goto_ok:
+        log("❌ basket load failed")
+        await tg_send_text(f"💳 Card {card_index}: basket load failed")
+        return ("BASKET_TIMEOUT", time.time() - start_time)
+
+    # wait for cart content instead of fixed networkidle — smarter
+    try:
+        await page.wait_for_selector('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")', timeout=15000)
+        log("⏱ checkout button appeared")
+    except Exception:
+        try:
+            await page.wait_for_load_state("networkidle", timeout=15000)
+        except Exception:
+            pass
+
+    # cookie banner — quick check, no fixed wait if not present
     try:
         for sel in ['button:has-text("ACCEPT ALL")', 'button:has-text("Accept All")', 'button:has-text("Accept")']:
             btn = page.locator(sel).first
             if await btn.count() > 0:
                 await btn.click()
-                await page.wait_for_timeout(800)
+                log("✓ cookie accepted")
                 break
     except Exception:
         pass
@@ -317,52 +345,46 @@ async def test_card(page, card_full, card_index, total_cards):
         change_btn = page.locator('a:has-text("Change Shipping Country"), button:has-text("Change Shipping Country")').first
         if await change_btn.count() > 0:
             await change_btn.click()
-            await page.wait_for_timeout(1500)
+            await page.wait_for_timeout(800)
 
-        selected = await page.evaluate("""() => {
-            const sels = document.querySelectorAll('select');
-            for (const s of sels) {
-                if (s.name && s.name.toLowerCase().includes('phone')) continue;
-                for (const o of s.options) {
-                    if (o.text.includes('Isle of Man')) {
-                        s.value = o.value;
-                        s.dispatchEvent(new Event('change', {bubbles: true}));
-                        return true;
+            selected = await page.evaluate("""() => {
+                const sels = document.querySelectorAll('select');
+                for (const s of sels) {
+                    if (s.name && s.name.toLowerCase().includes('phone')) continue;
+                    for (const o of s.options) {
+                        if (o.text.includes('Isle of Man')) {
+                            s.value = o.value;
+                            s.dispatchEvent(new Event('change', {bubbles: true}));
+                            return true;
+                        }
                     }
                 }
-            }
-            return false;
-        }""")
-        if selected:
-            log("✓ Isle of Man selected (shipping)")
-        await page.wait_for_timeout(1000)
+                return false;
+            }""")
+            if selected:
+                log("✓ Isle of Man selected (shipping)")
+                await page.wait_for_timeout(400)
 
-        confirm = page.locator('button:has-text("Confirm"), button:has-text("Save"), button:has-text("Update")').first
-        if await confirm.count() > 0:
-            await confirm.click()
-            await page.wait_for_timeout(1500)
+            confirm = page.locator('button:has-text("Confirm"), button:has-text("Save"), button:has-text("Update")').first
+            if await confirm.count() > 0:
+                await confirm.click()
+                await page.wait_for_timeout(800)
     except Exception as e:
         log(f"shipping change err: {e}")
-
-    await page.wait_for_timeout(1000)
 
     # STEP 1: CHECKOUT → GUEST
     log("clicking Checkout")
     try:
         checkout_btn = page.locator('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")').first
-        try:
-            await checkout_btn.wait_for(state="visible", timeout=6000)
-            await checkout_btn.click()
-        except Exception:
-            pass
+        await checkout_btn.wait_for(state="visible", timeout=6000)
+        await checkout_btn.click()
     except Exception:
         pass
 
     try:
-        await page.wait_for_load_state("domcontentloaded", timeout=15000)
+        await page.wait_for_load_state("domcontentloaded", timeout=10000)
     except Exception:
         pass
-    await page.wait_for_timeout(2000)
 
     log("clicking Guest Checkout")
     guest_clicked = False
@@ -370,7 +392,7 @@ async def test_card(page, card_full, card_index, total_cards):
         try:
             btn = page.locator(sel).first
             try:
-                await btn.wait_for(state="visible", timeout=6000)
+                await btn.wait_for(state="visible", timeout=5000)
                 await btn.click(timeout=3000)
                 guest_clicked = True
                 log(f"✓ guest via {sel}")
@@ -381,7 +403,7 @@ async def test_card(page, card_full, card_index, total_cards):
             continue
 
     if not guest_clicked:
-        await page.wait_for_timeout(3000)
+        await page.wait_for_timeout(2000)
         try:
             found = await page.evaluate("""() => {
                 const all = document.querySelectorAll('button, a, div[role="button"], span');
@@ -417,10 +439,12 @@ async def test_card(page, card_full, card_index, total_cards):
             await tg_send_text(f"💳 Card {card_index}: Guest Checkout not found")
         return ("GUEST_CHECKOUT_NOT_FOUND", time.time() - start_time)
 
-    await page.wait_for_timeout(2500)
-
-    # STEP 2: FILL FORM
+    # STEP 2: FILL FORM — wait for first field, no fixed wait after guest
     log("filling form")
+    try:
+        await page.wait_for_selector('#guest-first-name-input', timeout=10000)
+    except Exception:
+        log("⚠ form didn't appear within 10s")
 
     async def fill_by_id(elem_id, value):
         try:
@@ -428,11 +452,8 @@ async def test_card(page, card_full, card_index, total_cards):
             if await loc.count() > 0:
                 await loc.scroll_into_view_if_needed()
                 await loc.click()
-                await page.wait_for_timeout(80)
                 await loc.fill("")
-                await page.wait_for_timeout(60)
-                await loc.type(value, delay=15)
-                await page.wait_for_timeout(80)
+                await loc.type(value, delay=10)
                 log(f"✓ filled #{elem_id}")
                 return True
         except Exception:
@@ -470,11 +491,10 @@ async def test_card(page, card_full, card_index, total_cards):
         }""")
         if selected:
             log("✓ checkout country = Isle of Man")
-            await page.wait_for_timeout(400)
     except Exception as e:
         log(f"checkout country err: {e}")
 
-    # STEP 3: CLICK "Card"
+    # STEP 3: CLICK "Card" — wait for the iframe to appear instead of fixed sleep
     log("clicking Card option")
     try:
         await page.locator('.braintree-option__card').first.click(timeout=5000)
@@ -482,7 +502,12 @@ async def test_card(page, card_full, card_index, total_cards):
     except Exception as e:
         log(f"⚠ .braintree-option__card err: {e}")
 
-    await page.wait_for_timeout(2500)
+    # wait for number iframe instead of 2.5s sleep
+    try:
+        await page.wait_for_selector('iframe[name="braintree-hosted-field-number"]', timeout=8000)
+        log("⏱ card iframe appeared")
+    except Exception:
+        log("⚠ card iframe not seen in 8s")
 
     # STEP 4: FILL CARD
     log("filling card via braintree-hosted-field iframes")
@@ -493,11 +518,8 @@ async def test_card(page, card_full, card_index, total_cards):
             inp = fl.locator('input').first
             await inp.wait_for(state="visible", timeout=6000)
             await inp.click(timeout=3000)
-            await page.wait_for_timeout(200)
             await inp.fill("")
-            await page.wait_for_timeout(80)
-            await inp.type(value, delay=40)
-            await page.wait_for_timeout(200)
+            await inp.type(value, delay=35)
             log(f"✓ {label}")
             return True
         except Exception as e:
@@ -509,7 +531,7 @@ async def test_card(page, card_full, card_index, total_cards):
             await inp.wait_for(state="visible", timeout=3000)
             await inp.click(timeout=2000)
             await inp.fill("")
-            await inp.type(value, delay=40)
+            await inp.type(value, delay=35)
             log(f"✓ {label} (id fallback)")
             return True
         except Exception as e:
@@ -522,7 +544,7 @@ async def test_card(page, card_full, card_index, total_cards):
                     if await inp.count() > 0:
                         await inp.click(timeout=2000)
                         await inp.fill("")
-                        await inp.type(value, delay=40)
+                        await inp.type(value, delay=35)
                         log(f"✓ {label} (frame scan)")
                         return True
                 except Exception:
@@ -534,8 +556,6 @@ async def test_card(page, card_full, card_index, total_cards):
     await fill_braintree_field("number", cc, "CardNumber")
     await fill_braintree_field("expiration", exp, "Expiration")
     await fill_braintree_field("cvv", cvv, "CVV")
-
-    await page.wait_for_timeout(1200)
 
     # STEP 5: TERMS
     log("checking terms")
@@ -556,7 +576,6 @@ async def test_card(page, card_full, card_index, total_cards):
                     if not is_checked:
                         await cb.scroll_into_view_if_needed()
                         await cb.click(force=True)
-                        await page.wait_for_timeout(400)
                     log("✓ terms checked")
                     break
             except Exception:
@@ -568,28 +587,31 @@ async def test_card(page, card_full, card_index, total_cards):
     log("clicking Place Order")
     try:
         place_btn = page.locator('#cardSubmission').first
-        if await place_btn.count() > 0:
-            await place_btn.scroll_into_view_if_needed()
-            await place_btn.click()
-            log("✓ Place Order clicked")
+        await place_btn.scroll_into_view_if_needed()
+        await place_btn.click()
+        log("✓ Place Order clicked")
     except Exception as e:
         log(f"place order err: {e}")
 
     # STEP 7: POLL
-    log("polling for charge (5s ticks)...")
+    log("polling for charge (adaptive ticks)...")
     page_data = None
     charge = None
     saw_3ds = False
     success_hit = None
-    for i in range(12):
-        await page.wait_for_timeout(5000)
+    # adaptive: 2s for first 5 ticks (early hit common), then 5s
+    tick = 0
+    while tick < 12:
+        wait_s = 2 if tick < 5 else 5
+        await page.wait_for_timeout(wait_s * 1000)
+        tick += 1
         try:
             page_data = await page.evaluate("() => window.__micksCaptured || null")
             found = find_charge_in_page_data(page_data)
             if found:
                 charge = found
                 captured["charge_response"] = found
-                log(f"✓ charge captured at {(i+1)*5}s")
+                log(f"✓ charge captured at tick {tick}")
                 break
 
             try:
@@ -597,14 +619,14 @@ async def test_card(page, card_full, card_index, total_cards):
                 hit = detect_success_in_text(body_text)
                 if hit:
                     success_hit = hit
-                    log(f"✓ success text '{hit}' at {(i+1)*5}s")
+                    log(f"✓ success text '{hit}' at tick {tick}")
                     break
             except Exception:
                 pass
 
             if not saw_3ds and detect_3ds_anywhere(page_data):
                 saw_3ds = True
-                log(f"↻ 3DS detected in requests at {(i+1)*5}s")
+                log(f"↻ 3DS detected at tick {tick}")
 
             if page_data and page_data.get("lookup_response") and not captured["lookup_response"]:
                 lr = page_data["lookup_response"]
@@ -612,8 +634,7 @@ async def test_card(page, card_full, card_index, total_cards):
         except Exception:
             pass
 
-    log("waiting 1s after charge...")
-    await page.wait_for_timeout(1000)
+    await page.wait_for_timeout(800)
 
     elapsed = time.time() - start_time
 
@@ -658,7 +679,7 @@ async def test_card(page, card_full, card_index, total_cards):
 
 
 async def main():
-    await tg_send_text(f"🚀 Micks v38 — error_msg classify")
+    await tg_send_text(f"🚀 Micks v39 — smart waits + timing")
     log("start")
 
     results = []
